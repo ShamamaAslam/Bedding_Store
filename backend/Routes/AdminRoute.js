@@ -1,13 +1,17 @@
+const express = require('express');
+const router = express.Router();
+const rateLimiter = require('../Middleware/rateLimiter');
+const { adminProtect } = require('../Middleware/AdminMiddleware');
+const { adminLogin, getAdminMe, changeAdminPassword } = require('../Controllers/adminAuthController');
 
-import React from 'react';
-import { Navigate } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
+const adminLoginLimiter = rateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 8,
+  message: 'Too many admin login attempts from this IP. Please try again in 15 minutes.'
+});
 
-const AdminRoute = ({ children }) => {
-  const { user } = useAuth();
-  if (!user) return <Navigate to="/login" replace />;
-  if (user.role !== 'admin') return <Navigate to="/" replace />;
-  return children;
-};
+router.post('/login', adminLoginLimiter, adminLogin);
+router.get('/me', adminProtect, getAdminMe);
+router.put('/change-password', adminProtect, changeAdminPassword);
 
-export default AdminRoute;
+module.exports = router;

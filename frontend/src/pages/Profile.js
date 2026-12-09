@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { getUserOrders, updateOrderShippingAddress } from '../services/api';
+import { getUserOrders, updateOrderShippingAddress, updateMarketingPreference } from '../services/api';
 
 const statusColor = {
   Processing: { bg: '#fff3cd', color: '#856404' },
@@ -12,7 +12,9 @@ const statusColor = {
 };
 
 const Profile = () => {
-  const { user, logout } = useAuth();
+  const { user, login, logout } = useAuth();
+  const [marketingOptIn, setMarketingOptIn] = useState(user?.marketingOptIn !== false);
+  const [marketingBusy, setMarketingBusy] = useState(false);
   const navigate = useNavigate();
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -110,8 +112,8 @@ const Profile = () => {
             <span style={styles.infoVal}>{user?.createdAt ? new Date(user.createdAt).toLocaleDateString() : '—'}</span>
           </div>
           <div style={styles.infoItem}>
-            <span style={styles.infoLabel}>Role</span>
-            <span style={{ ...styles.infoVal, textTransform: 'capitalize' }}>{user?.role}</span>
+            <span style={styles.infoLabel}>Email Status</span>
+            <span style={styles.infoVal}>{user?.isVerified ? '✅ Verified' : '⏳ Pending'}</span>
           </div>
           <div style={styles.infoItem}>
             <span style={styles.infoLabel}>Total orders</span>
@@ -119,10 +121,33 @@ const Profile = () => {
           </div>
         </div>
 
-        <div style={{ marginTop: '16px', display: 'flex', gap: '12px' }}>
+        <div style={{ marginTop: '16px', display: 'flex', gap: '12px', flexWrap: 'wrap', alignItems: 'center' }}>
           <Link to="/wishlist" style={styles.quickLink}>❤️ Wishlist</Link>
           <Link to="/products" style={styles.quickLink}>🛍️ Shop More</Link>
-          {user?.role === 'admin' && <Link to="/admin" style={{ ...styles.quickLink, backgroundColor: '#fff3cd', color: '#856404' }}>⚙️ Admin Panel</Link>}
+          <Link to="/room-stylist" style={styles.quickLink}>✨ AI Room Stylist</Link>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '13px', color: '#444', cursor: 'pointer', marginLeft: 'auto' }}>
+            <input
+              type="checkbox"
+              checked={marketingOptIn}
+              disabled={marketingBusy}
+              onChange={async (e) => {
+                const next = e.target.checked;
+                setMarketingOptIn(next);
+                setMarketingBusy(true);
+                try {
+                  const res = await updateMarketingPreference({ marketingOptIn: next });
+                  if (res.data?.user && user?.token) {
+                    login({ ...res.data.user, token: user.token });
+                  }
+                } catch {
+                  setMarketingOptIn(!next);
+                } finally {
+                  setMarketingBusy(false);
+                }
+              }}
+            />
+            <span>Receive offer & promo emails</span>
+          </label>
         </div>
       </div>
 

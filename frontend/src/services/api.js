@@ -1,6 +1,6 @@
 import axios from 'axios';
 
-const getApiBaseUrl = () => {
+export const getApiBaseUrl = () => {
   if (typeof window !== 'undefined') {
     const hostname = window.location.hostname;
     if (
@@ -52,7 +52,7 @@ API.interceptors.response.use(
       localStorage.removeItem('user');
 
       const path = window.location.pathname;
-      const isAuthPage = path === '/login' || path === '/register';
+      const isAuthPage = path === '/login' || path === '/register' || path.startsWith('/verify-email') || path.startsWith('/admin');
 
       if (!isAuthPage) {
         window.location.href = '/login';
@@ -65,11 +65,14 @@ API.interceptors.response.use(
 
 // ── Auth ──────────────────────────────────────────────────
 export const registerUser = (data) => API.post('/auth/register', data);
+export const verifyEmailToken = (token) => API.post(`/auth/verify-email/${token}`);
+export const resendVerification = (data) => API.post('/auth/resend-verification', data);
 export const loginUser = (data) => API.post('/auth/login', data);
 export const getProfile = () => API.get('/auth/profile');
 export const forgotPassword = (data) => API.post('/auth/forgotpassword', data);
 export const resetPassword = (token, data) => API.put(`/auth/resetpassword/${token}`, data);
 export const updatePassword = (data) => API.put('/auth/updatepassword', data);
+export const updateMarketingPreference = (data) => API.put('/auth/marketing-preference', data);
 
 // ── Wishlist ──────────────────────────────────────────────
 export const getWishlist = () => API.get('/auth/wishlist');
@@ -78,16 +81,10 @@ export const removeFromWishlist = (productId) => API.delete(`/auth/wishlist/${pr
 
 // ── Categories ────────────────────────────────────────────
 export const getCategories = () => API.get('/categories');
-export const createCategory = (data) => API.post('/categories', data);
-export const updateCategory = (id, data) => API.put(`/categories/${id}`, data);
-export const deleteCategory = (id) => API.delete(`/categories/${id}`);
 
 // ── Products ──────────────────────────────────────────────
 export const getProducts = (params) => API.get('/products', { params });
 export const getProduct = (id) => API.get(`/products/${id}`);
-export const createProduct = (data) => API.post('/products', data);
-export const updateProduct = (id, data) => API.put(`/products/${id}`, data);
-export const deleteProduct = (id) => API.delete(`/products/${id}`);
 export const createProductReview = (id, data) => API.post(`/products/${id}/reviews`, data);
 
 // ── Orders ────────────────────────────────────────────────
@@ -96,28 +93,24 @@ export const getUserOrders = () => API.get('/orders/my-orders');
 export const getOrderById = (id) => API.get(`/orders/${id}`);
 export const updateOrderShippingAddress = (id, data) => API.put(`/orders/${id}/shipping`, data);
 
-// ── Admin: Orders ─────────────────────────────────────────
-export const getAllOrders = () => API.get('/orders/admin/all');
-export const updateOrderStatus = (id, data) => API.put(`/orders/admin/${id}/status`, data);
-
-// ── Admin: Users ──────────────────────────────────────────
-export const getAllUsers = () => API.get('/auth/admin/users');
-export const updateUserRole = (id, data) => API.patch(`/auth/admin/users/${id}`, data);
-
 // ── Payment ───────────────────────────────────────────────
 export const createPaymentIntent = (data) => API.post('/payment/create-intent', data);
 export const createPayfastSession = (data) => API.post('/payment/payfast/create-session', data);
 export const verifyPayfastSession = (data) => API.post('/payment/payfast/verify', data);
 
-// ── AI Assistant ───────────────────────────────────────────
+// ── AI Assistant & Room Stylist ───────────────────────────
 export const assistantChat = (data) => API.post('/assistant/chat', data);
 export const assistantSuggest = (q) => API.get('/assistant/suggest', { params: { q } });
-export const assistantSeo = (data) => API.post('/assistant/seo', data);
+export const analyzeRoomPhoto = (formData) =>
+  API.post('/room-stylist/analyze', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 90000
+  });
 
 // ── Analytics ──────────────────────────────────────────────
-export const getAnalytics = () => API.get('/analytics');
 export const getPersonalizedRecommendations = (params) => API.get('/analytics/recommendations', { params });
 export const logAnalyticsEvent = (data) => API.post('/analytics/events', data);
 
-// ── Contact ─────────────────────────────────────────────────
+// ── Contact & Marketing ───────────────────────────────────
 export const sendContactForm = (data) => API.post('/contact', data);
+export const subscribeNewsletter = (data) => API.post('/marketing/subscribe', data);

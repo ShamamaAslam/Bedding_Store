@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, useLocation } from 'react-router-dom';
 import { HelmetProvider } from 'react-helmet-async';
 import { AuthProvider } from './context/AuthContext';
+import { AdminAuthProvider } from './context/AdminAuthContext';
 import { CartProvider } from './context/CartContext';
 
 import Home from './pages/Home';
@@ -9,10 +10,13 @@ import Products from './pages/Products';
 import ProductDetail from './pages/ProductDetail';
 import Login from './pages/Login';
 import Register from './pages/Register';
+import VerifyEmail from './pages/VerifyEmail';
 import ForgotPassword from './pages/ForgotPassword';
 import ResetPassword from './pages/ResetPassword';
 import Cart from './pages/Cart';
+import AdminLogin from './pages/AdminLogin';
 import AdminPanel from './pages/AdminPanel';
+import RoomStylist from './pages/RoomStylist';
 import Checkout from './pages/Checkout';
 import ThankYou from './pages/ThankYou';
 import Profile from './pages/Profile';
@@ -33,13 +37,15 @@ import ProtectedRoute from './components/ProtectedRoute';
 import { storeMarketingSource } from './utils/attribution';
 import { trackSessionSource } from './utils/behaviorTracker';
 
-function App() {
+function AppContent() {
+  const location = useLocation();
+  const isAdminArea = location.pathname.startsWith('/admin');
   const publicUrl = process.env.PUBLIC_URL || '';
   const [showIntro, setShowIntro] = useState(() => {
     try {
-      return sessionStorage.getItem('wf_intro_seen') !== '1';
+      return !window.location.pathname.startsWith('/admin') && sessionStorage.getItem('wf_intro_seen') !== '1';
     } catch {
-      return true;
+      return !window.location.pathname.startsWith('/admin');
     }
   });
 
@@ -59,105 +65,119 @@ function App() {
   }, [showIntro]);
 
   useEffect(() => {
+    if (isAdminArea) return;
     const source = storeMarketingSource();
     trackSessionSource(source);
-  }, []);
+  }, [isAdminArea]);
 
+  return (
+    <>
+      {!isAdminArea && showIntro && (
+        <div style={introStyles.overlay}>
+          <div style={introStyles.glowA} />
+          <div style={introStyles.glowB} />
+          <div style={introStyles.panel}>
+            <div style={introStyles.logoShell}>
+              <img src={`${publicUrl}/brand-logo.png`} alt="Wajahat Fabrics" style={introStyles.logo} />
+            </div>
+            <div style={introStyles.textBlock}>
+              <div style={introStyles.kicker}>Luxury Bedding & Home Textiles</div>
+              <div style={introStyles.title}>Wajahat Fabrics and bedding store</div>
+              <div style={introStyles.sub}>Curated comfort. Elevated style. Premium shopping.</div>
+            </div>
+            <div style={introStyles.loaderRow}>
+              <span style={introStyles.loaderDot} />
+              <span style={introStyles.loaderDot} />
+              <span style={introStyles.loaderDot} />
+            </div>
+          </div>
+        </div>
+      )}
+      {!isAdminArea && <Navbar />}
+      <Routes>
+        <Route path="/" element={<Home />} />
+        <Route path="/products" element={<Products />} />
+        <Route path="/products/:id" element={<ProductDetail />} />
+        <Route path="/room-stylist" element={<RoomStylist />} />
+        <Route path="/contact" element={<Contact />} />
+        <Route path="/privacy-policy" element={<PrivacyPolicy />} />
+        <Route path="/terms-conditions" element={<TermsConditions />} />
+        <Route path="/return-policy" element={<ReturnPolicy />} />
+        <Route path="/shipping-policy" element={<ShippingPolicy />} />
+        <Route path="/login" element={<Login />} />
+        <Route path="/register" element={<Register />} />
+        <Route path="/verify-email/:token" element={<VerifyEmail />} />
+        <Route path="/forgotpassword" element={<ForgotPassword />} />
+        <Route path="/resetpassword/:resettoken" element={<ResetPassword />} />
+        <Route path="/cart" element={<Cart />} />
+        <Route
+          path="/wishlist"
+          element={
+            <ProtectedRoute>
+              <Wishlist />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/checkout"
+          element={
+            <ProtectedRoute>
+              <Checkout />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/profile"
+          element={
+            <ProtectedRoute>
+              <Profile />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/thank-you"
+          element={
+            <ProtectedRoute>
+              <ThankYou />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/payment/secure-gateway"
+          element={
+            <ProtectedRoute>
+              <SecureGateway />
+            </ProtectedRoute>
+          }
+        />
+        <Route path="/admin/login" element={<AdminLogin />} />
+        <Route
+          path="/admin"
+          element={
+            <AdminRoute>
+              <AdminPanel />
+            </AdminRoute>
+          }
+        />
+        <Route path="*" element={<NotFound />} />
+      </Routes>
+      {!isAdminArea && <ChatAssistant />}
+      {!isAdminArea && <Footer />}
+    </>
+  );
+}
+
+function App() {
   return (
     <HelmetProvider>
       <AuthProvider>
-        <CartProvider>
-          <Router>
-            {showIntro && (
-              <div style={introStyles.overlay}>
-                <div style={introStyles.glowA} />
-                <div style={introStyles.glowB} />
-                <div style={introStyles.panel}>
-                  <div style={introStyles.logoShell}>
-                    <img src={`${publicUrl}/brand-logo.png`} alt="Wajahat Fabrics" style={introStyles.logo} />
-                  </div>
-                  <div style={introStyles.textBlock}>
-                    <div style={introStyles.kicker}>Luxury Bedding & Home Textiles</div>
-                    <div style={introStyles.title}>Wajahat Fabrics and bedding store</div>
-                    <div style={introStyles.sub}>Curated comfort. Elevated style. Premium shopping.</div>
-                  </div>
-                  <div style={introStyles.loaderRow}>
-                    <span style={introStyles.loaderDot} />
-                    <span style={introStyles.loaderDot} />
-                    <span style={introStyles.loaderDot} />
-                  </div>
-                </div>
-              </div>
-            )}
-            <Navbar />
-            <Routes>
-              <Route path="/" element={<Home />} />
-              <Route path="/products" element={<Products />} />
-              <Route path="/products/:id" element={<ProductDetail />} />
-              <Route path="/contact" element={<Contact />} />
-              <Route path="/privacy-policy" element={<PrivacyPolicy />} />
-              <Route path="/terms-conditions" element={<TermsConditions />} />
-              <Route path="/return-policy" element={<ReturnPolicy />} />
-              <Route path="/shipping-policy" element={<ShippingPolicy />} />
-              <Route path="/login" element={<Login />} />
-              <Route path="/register" element={<Register />} />
-              <Route path="/forgotpassword" element={<ForgotPassword />} />
-              <Route path="/resetpassword/:resettoken" element={<ResetPassword />} />
-              <Route path="/cart" element={<Cart />} />
-              <Route
-                path="/wishlist"
-                element={
-                  <ProtectedRoute>
-                    <Wishlist />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/checkout"
-                element={
-                  <ProtectedRoute>
-                    <Checkout />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/profile"
-                element={
-                  <ProtectedRoute>
-                    <Profile />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/thank-you"
-                element={
-                  <ProtectedRoute>
-                    <ThankYou />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/payment/secure-gateway"
-                element={
-                  <ProtectedRoute>
-                    <SecureGateway />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/admin"
-                element={
-                  <AdminRoute>
-                    <AdminPanel />
-                  </AdminRoute>
-                }
-              />
-              <Route path="*" element={<NotFound />} />
-            </Routes>
-            <ChatAssistant />
-            <Footer />
-          </Router>
-        </CartProvider>
+        <AdminAuthProvider>
+          <CartProvider>
+            <Router>
+              <AppContent />
+            </Router>
+          </CartProvider>
+        </AdminAuthProvider>
       </AuthProvider>
     </HelmetProvider>
   );

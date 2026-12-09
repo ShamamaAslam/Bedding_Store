@@ -32,11 +32,15 @@ Sent via wfbedding.com contact form.
     `.trim();
 
     // Send to store owner
-    await sendEmail({
-      email: process.env.SMTP_EMAIL,
-      subject: `[Contact Form] ${subject} — from ${name}`,
-      message: emailBody
-    });
+    const ownerEmail = process.env.BREVO_SENDER_EMAIL || process.env.FROM_EMAIL || process.env.SMTP_EMAIL;
+    if (ownerEmail) {
+      await sendEmail({
+        email: ownerEmail,
+        replyTo: email,
+        subject: `[Contact Form] ${subject} — from ${name}`,
+        message: emailBody
+      });
+    }
 
     // Send acknowledgement to customer
     await sendEmail({

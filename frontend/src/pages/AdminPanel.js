@@ -1,17 +1,19 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
+import { useAdminAuth } from '../context/AdminAuthContext';
 import { getProductImage, makeAbsoluteUrl } from '../utils/productImage';
 import { clearStoreSale, getStoreSalePercent, setStoreSalePercent } from '../utils/pricing';
 import {
   getProducts, createProduct, updateProduct, deleteProduct,
   getCategories, createCategory, updateCategory, deleteCategory,
   getAllOrders, updateOrderStatus,
-  getAllUsers, updateUserRole,
-  updatePassword,
+  getAllUsers, updateUserStatus,
+  changeAdminPassword,
   assistantSeo,
-  getAnalytics
-} from '../services/api';
+  getAnalytics,
+  getMarketingAudience,
+  sendMarketingCampaign
+} from '../services/adminApi';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 const getCatIcon = (name = '') => {
@@ -151,7 +153,7 @@ const buildProductDraft = (product, { duplicate = false } = {}) => {
 
 // ═════════════════════════════════════════════════════════════════════════════
 const AdminPanel = () => {
-  const { user } = useAuth();
+  const { admin, logoutAdmin, updateAdminToken } = useAdminAuth();
   const navigate = useNavigate();
 
   const [tab, setTab] = useState('products');
@@ -189,6 +191,22 @@ const AdminPanel = () => {
   const [analyticsData, setAnalyticsData] = useState(null);
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
 
+  // ── Email Campaigns (Brevo) State ────────────────────────
+  const [audienceData, setAudienceData] = useState(null);
+  const [audienceLoading, setAudienceLoading] = useState(false);
+  const [campaignBusy, setCampaignBusy] = useState(false);
+  const [campaignForm, setCampaignForm] = useState({
+    audience: 'all_opted_in',
+    testEmail: '',
+    subject: '',
+    headline: '',
+    discountText: '',
+    promoCode: '',
+    message: '',
+    ctaLabel: 'Shop Offer Now',
+    ctaPath: '/products'
+  });
+
   const [newCategory, setNewCategory] = useState({ name: '', description: '', image: '' });
   const [newCategoryImageFile, setNewCategoryImageFile] = useState(null);
   const [quickCategoryName, setQuickCategoryName] = useState('');
@@ -208,11 +226,14 @@ const AdminPanel = () => {
     }
     setPasswordLoading(true);
     try {
-      await updatePassword({
+      const res = await changeAdminPassword({
         currentPassword: passwordData.currentPassword,
         newPassword: passwordData.newPassword
       });
-      flash('✅ Password updated successfully!');
+      if (res.data?.token) {
+        updateAdminToken(res.data.token);
+      }
+      flash('✅ Admin password updated securely!');
       setShowPasswordModal(false);
       setPasswordData({ currentPassword: '', newPassword: '', confirmPassword: '' });
       setShowPasswords(false);
@@ -267,7 +288,47 @@ const AdminPanel = () => {
     if (tab === 'orders') loadOrders();
     if (tab === 'users') loadUsers();
     if (tab === 'analytics') loadAnalytics();
+    if (tab === 'campaigns') loadAudience();
   }, [tab]);
+
+  const loadAudience = async () => {
+    try {
+      setAudienceLoading(true);
+      const res = await getMarketingAudience();
+      if (res?.data?.success) setAudienceData(res.data);
+    } catch (err) {
+      console.error('Audience load error:', err);
+    } finally {
+      setAudienceLoading(false);
+    }
+  };
+
+  const handleSendCampaign = async (e) => {
+    e.preventDefault();
+    setCampaignBusy(true);
+    try {
+      const res = await sendMarketingCampaign(campaignForm);
+      if (res.data?.success) {
+        flash(`✅ ${res.data.message}`);
+        if (campaignForm.audience !== 'test_email') {
+          setCampaignForm((prev) => ({
+            ...prev,
+            subject: '',
+            headline: '',
+            discountText: '',
+            promoCode: '',
+            message: ''
+          }));
+        }
+      } else {
+        flash('❌ ' + (res.data?.message || 'Campaign failed'), 'error');
+      }
+    } catch (err) {
+      flash('❌ ' + getApiErrorText(err), 'error');
+    } finally {
+      setCampaignBusy(false);
+    }
+  };
 
   const loadAnalytics = async () => {
     try {
@@ -636,20 +697,19 @@ const AdminPanel = () => {
   };
 
   // ── User handlers ───────────────────────────────────────
-  const handleRoleChange = async (userId, newRole) => {
-    if (!window.confirm(`Change this user to ${newRole}?`)) return;
+  const handleToggleVerified = async (userId, isVerified) => {
     try {
-      await updateUserRole(userId, { role: newRole });
-      flash('✅ User role updated');
+      await updateUserStatus(userId, { isVerified: !isVerified });
+      flash(`✅ User email marked as ${!isVerified ? 'verified' : 'unverified'}`);
       loadUsers();
     } catch (err) {
-      flash('❌ Failed to update role', 'error');
+      flash('❌ Failed to update verification status', 'error');
     }
   };
 
   const handleToggleActive = async (userId, isActive) => {
     try {
-      await updateUserRole(userId, { isActive: !isActive });
+      await updateUserStatus(userId, { isActive: !isActive });
       flash(`✅ User ${!isActive ? 'activated' : 'deactivated'}`);
       loadUsers();
     } catch (err) {
@@ -835,8 +895,8 @@ const AdminPanel = () => {
     <div style={s.page}>
       {/* Sidebar */}
       <div style={s.sidebar}>
-        <h2 style={s.sideTitle}>⚙️ Admin</h2>
-        <p style={s.sideUser}>👤 {user?.name}</p>
+        <h2 style={s.sideTitle}>🛡️ Admin Portal</h2>
+        <p style={s.sideUser}>@{admin?.username || 'admin'}</p>
         <button 
           onClick={() => setShowPasswordModal(true)} 
           style={{...s.sideBtn, fontSize: '13px', padding: '6px 12px', marginBottom: '20px', backgroundColor: 'rgba(255,255,255,0.1)'}}
@@ -847,7 +907,8 @@ const AdminPanel = () => {
           { id: 'products', label: '🛍️ Products' },
           { id: 'categories', label: '📦 Categories' },
           { id: 'orders', label: '📋 Orders' },
-          { id: 'users', label: '👥 Users' },
+          { id: 'users', label: '👥 Customers' },
+          { id: 'campaigns', label: '📧 Offer Emails (Brevo)' },
           { id: 'analytics', label: '📊 Analytics' },
         ].map(t => (
           <button
@@ -856,9 +917,20 @@ const AdminPanel = () => {
             onClick={() => { setTab(t.id); setShowProductForm(false); }}
           >{t.label}</button>
         ))}
-        <button style={{ ...s.sideBtn, marginTop: 'auto', color: '#aaa' }} onClick={() => navigate('/')}>
-          ← Back to Store
-        </button>
+        <div style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          <button style={{ ...s.sideBtn, color: '#9ed8cf' }} onClick={() => window.open('/', '_blank', 'noopener,noreferrer')}>
+            ↗ View Storefront
+          </button>
+          <button
+            style={{ ...s.sideBtn, color: '#ffb4ac', backgroundColor: 'rgba(231,76,60,0.15)' }}
+            onClick={() => {
+              logoutAdmin();
+              navigate('/admin/login', { replace: true });
+            }}
+          >
+            🚪 Logout Admin
+          </button>
+        </div>
       </div>
 
       {/* Main Content */}
@@ -1364,7 +1436,7 @@ const AdminPanel = () => {
                             title="Drag to reorder"
                           >
                             <img
-                              src={image.url.startsWith('http') ? image.url : `http://localhost:5000${image.url}`}
+                              src={makeAbsoluteUrl(image.url)}
                               alt={image.alt || 'Product'}
                               style={s.imageThumb}
                             />
@@ -2148,15 +2220,145 @@ const AdminPanel = () => {
           </>
         )}
 
+        {/* ── EMAIL CAMPAIGNS TAB (BREVO) ── */}
+        {tab === 'campaigns' && (
+          <>
+            <h2 style={s.heading}>📧 Promotional & Offer Emails (Brevo)</h2>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '16px', marginBottom: '22px' }}>
+              <div style={{ backgroundColor: '#fff', border: '1px solid #eee', borderRadius: '12px', padding: '16px' }}>
+                <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#666', textTransform: 'uppercase' }}>Verified Opt-in Customers</div>
+                <div style={{ fontSize: '26px', fontWeight: 'bold', color: '#0e7a6d', marginTop: '6px' }}>
+                  {audienceLoading ? '...' : (audienceData?.counts?.verifiedCustomers || 0)}
+                </div>
+              </div>
+              <div style={{ backgroundColor: '#fff', border: '1px solid #eee', borderRadius: '12px', padding: '16px' }}>
+                <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#666', textTransform: 'uppercase' }}>Newsletter Subscribers</div>
+                <div style={{ fontSize: '26px', fontWeight: 'bold', color: '#b86224', marginTop: '6px' }}>
+                  {audienceLoading ? '...' : (audienceData?.counts?.newsletterSubscribers || 0)}
+                </div>
+              </div>
+              <div style={{ backgroundColor: '#fff', border: '1px solid #eee', borderRadius: '12px', padding: '16px' }}>
+                <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#666', textTransform: 'uppercase' }}>Total Unique Recipients</div>
+                <div style={{ fontSize: '26px', fontWeight: 'bold', color: '#1a1a2e', marginTop: '6px' }}>
+                  {audienceLoading ? '...' : (audienceData?.counts?.totalUniqueAudience || 0)}
+                </div>
+              </div>
+            </div>
+
+            <div style={s.formCard}>
+              <h3 style={{ marginTop: 0, color: '#1a1a2e' }}>Compose E-Commerce Offer Campaign</h3>
+              <form onSubmit={handleSendCampaign}>
+                <div style={s.grid2}>
+                  <div>
+                    <label style={s.label}>Target Audience</label>
+                    <select
+                      style={s.input}
+                      value={campaignForm.audience}
+                      onChange={(e) => setCampaignForm({ ...campaignForm, audience: e.target.value })}
+                    >
+                      <option value="all_opted_in">All Opted-In Customers & Subscribers</option>
+                      <option value="verified_customers">Verified Opt-In Customers Only</option>
+                      <option value="newsletter_subscribers">Newsletter Subscribers Only</option>
+                      <option value="test_email">Send Single Test Email</option>
+                    </select>
+                  </div>
+                  {campaignForm.audience === 'test_email' ? (
+                    <div>
+                      <label style={s.label}>Test Email Address</label>
+                      <input
+                        type="email"
+                        style={s.input}
+                        placeholder="you@example.com"
+                        value={campaignForm.testEmail}
+                        onChange={(e) => setCampaignForm({ ...campaignForm, testEmail: e.target.value })}
+                        required
+                      />
+                    </div>
+                  ) : (
+                    <div>
+                      <label style={s.label}>Discount Badge (optional)</label>
+                      <input
+                        style={s.input}
+                        placeholder="e.g. FLAT 20% OFF THIS WEEKEND"
+                        value={campaignForm.discountText}
+                        onChange={(e) => setCampaignForm({ ...campaignForm, discountText: e.target.value })}
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <div style={s.grid2}>
+                  <div>
+                    <label style={s.label}>Email Subject *</label>
+                    <input
+                      style={s.input}
+                      placeholder="e.g. Eid Luxury Bedding Sale — Up to 20% Off!"
+                      value={campaignForm.subject}
+                      onChange={(e) => setCampaignForm({ ...campaignForm, subject: e.target.value })}
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label style={s.label}>Banner Headline</label>
+                    <input
+                      style={s.input}
+                      placeholder="e.g. Refresh Your Bedroom for Less"
+                      value={campaignForm.headline}
+                      onChange={(e) => setCampaignForm({ ...campaignForm, headline: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                <div style={s.grid2}>
+                  <div>
+                    <label style={s.label}>Promo / Coupon Code (optional)</label>
+                    <input
+                      style={s.input}
+                      placeholder="e.g. BEDDING20"
+                      value={campaignForm.promoCode}
+                      onChange={(e) => setCampaignForm({ ...campaignForm, promoCode: e.target.value.toUpperCase() })}
+                    />
+                  </div>
+                  <div>
+                    <label style={s.label}>Button Link Path</label>
+                    <input
+                      style={s.input}
+                      placeholder="/products"
+                      value={campaignForm.ctaPath}
+                      onChange={(e) => setCampaignForm({ ...campaignForm, ctaPath: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                <div style={{ marginBottom: '16px' }}>
+                  <label style={s.label}>Offer Message *</label>
+                  <textarea
+                    style={{ ...s.input, minHeight: '120px', resize: 'vertical' }}
+                    placeholder="Write your promotional announcement, featured collection highlights, and offer validity..."
+                    value={campaignForm.message}
+                    onChange={(e) => setCampaignForm({ ...campaignForm, message: e.target.value })}
+                    required
+                  />
+                </div>
+
+                <button type="submit" style={s.saveBtn} disabled={campaignBusy}>
+                  {campaignBusy ? 'Sending via Brevo...' : '🚀 Send Offer Campaign via Brevo'}
+                </button>
+              </form>
+            </div>
+          </>
+        )}
+
         {/* ── USERS TAB ── */}
         {tab === 'users' && (
           <>
-            <h2 style={s.heading}>All Users ({users.length})</h2>
+            <h2 style={s.heading}>Registered Customers ({users.length})</h2>
             <div style={s.tableWrap}>
               <table style={s.table}>
                 <thead>
                   <tr style={s.thead}>
-                    {['Name', 'Email', 'Phone', 'Role', 'Joined', 'Status', 'Actions'].map(h => (
+                    {['Name', 'Email', 'Phone', 'Email Verified', 'Offers Opt-In', 'Joined', 'Status', 'Actions'].map(h => (
                       <th key={h} style={s.th}>{h}</th>
                     ))}
                   </tr>
@@ -2168,10 +2370,11 @@ const AdminPanel = () => {
                       <td style={s.td}>{u.email}</td>
                       <td style={s.td}>{u.phone || '—'}</td>
                       <td style={s.td}>
-                        <span style={{ backgroundColor: u.role === 'admin' ? '#ffd700' : '#e0e0e0', color: u.role === 'admin' ? '#333' : '#555', padding: '3px 10px', borderRadius: '12px', fontSize: '12px', fontWeight: 'bold' }}>
-                          {u.role}
+                        <span style={{ backgroundColor: u.isVerified ? '#d4edda' : '#fff3cd', color: u.isVerified ? '#155724' : '#856404', padding: '3px 10px', borderRadius: '12px', fontSize: '12px', fontWeight: 'bold' }}>
+                          {u.isVerified ? 'Verified' : 'Unverified'}
                         </span>
                       </td>
+                      <td style={s.td}>{u.marketingOptIn !== false ? 'Yes' : 'No'}</td>
                       <td style={s.td}>{new Date(u.createdAt).toLocaleDateString()}</td>
                       <td style={s.td}>
                         <span style={{ color: u.isActive === false ? '#e74c3c' : '#2ecc71', fontWeight: 'bold', fontSize: '13px' }}>
@@ -2179,23 +2382,18 @@ const AdminPanel = () => {
                         </span>
                       </td>
                       <td style={s.td}>
-                        {u._id !== user._id && (
-                          <>
-                            <button
-                              style={{ ...s.editBtn, marginRight: '6px' }}
-                              onClick={() => handleRoleChange(u._id, u.role === 'admin' ? 'user' : 'admin')}
-                            >
-                              {u.role === 'admin' ? '↓ Demote' : '↑ Make Admin'}
-                            </button>
-                            <button
-                              style={u.isActive === false ? s.editBtn : s.delBtn}
-                              onClick={() => handleToggleActive(u._id, u.isActive)}
-                            >
-                              {u.isActive === false ? '✓ Activate' : '✗ Block'}
-                            </button>
-                          </>
-                        )}
-                        {u._id === user._id && <span style={{ color: '#aaa', fontSize: '12px' }}>You</span>}
+                        <button
+                          style={{ ...s.editBtn, marginRight: '6px' }}
+                          onClick={() => handleToggleVerified(u._id, Boolean(u.isVerified))}
+                        >
+                          {u.isVerified ? 'Unverify' : '✓ Verify'}
+                        </button>
+                        <button
+                          style={u.isActive === false ? s.editBtn : s.delBtn}
+                          onClick={() => handleToggleActive(u._id, u.isActive)}
+                        >
+                          {u.isActive === false ? '✓ Activate' : '✗ Block'}
+                        </button>
                       </td>
                     </tr>
                   ))}
@@ -2235,14 +2433,14 @@ const AdminPanel = () => {
                 </button>
               </div>
               <div style={{ position: 'relative' }}>
-                <label style={s.label}>New Password</label>
+                <label style={s.label}>New Password (min 8 chars, upper+lower+number/symbol)</label>
                 <input
                   type={showPasswords ? "text" : "password"}
                   style={{ ...s.input, paddingRight: '40px' }}
                   value={passwordData.newPassword}
                   onChange={(e) => setPasswordData({...passwordData, newPassword: e.target.value})}
                   required
-                  minLength="6"
+                  minLength="8"
                 />
                 <button
                   type="button"

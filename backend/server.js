@@ -14,6 +14,10 @@ const paymentRoutes = require('./Routes/PaymentRoutes');
 const assistantRoutes = require('./Routes/AssistantRoutes');
 const analyticsRoutes = require('./Routes/AnalyticsRoutes');
 const contactRoutes = require('./Routes/ContactRoutes');
+const adminRoutes = require('./Routes/AdminRoute');
+const emailCampaignRoutes = require('./Routes/EmailCampaignRoutes');
+const roomStylistRoutes = require('./Routes/RoomStylistRoutes');
+const { syncEnvAdmin } = require('./Controllers/adminAuthController');
 
 const app = express();
 const uploadsDir = path.join(__dirname, 'uploads');
@@ -57,6 +61,9 @@ app.use('/api/payment', paymentRoutes);
 app.use('/api/assistant', assistantRoutes);
 app.use('/api/analytics', analyticsRoutes);
 app.use('/api/contact', contactRoutes);
+app.use('/api/admin', adminRoutes);
+app.use('/api/marketing', emailCampaignRoutes);
+app.use('/api/room-stylist', roomStylistRoutes);
 
 app.get('/', (req, res) => res.send('WF Bedding Store API is running 🚀'));
 
@@ -72,7 +79,10 @@ const mongooseOptions = {
 
 const connectWithRetry = () => {
   mongoose.connect(process.env.MONGO_URI, mongooseOptions)
-    .then(() => console.log('✅ MongoDB Connected!'))
+    .then(() => {
+      console.log('✅ MongoDB Connected!');
+      syncEnvAdmin();
+    })
     .catch((err) => {
       console.error('❌ MongoDB connection error:', err && err.message ? err.message : err);
       console.log('Retrying MongoDB connection in 5 seconds...');

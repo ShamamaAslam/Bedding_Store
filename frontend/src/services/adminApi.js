@@ -1,0 +1,63 @@
+import axios from 'axios';
+import { getApiBaseUrl } from './api';
+
+export const ADMIN_SESSION_KEY = 'wf_admin_session';
+
+const AdminAPI = axios.create({ baseURL: getApiBaseUrl() });
+
+AdminAPI.interceptors.request.use((req) => {
+  try {
+    const stored = sessionStorage.getItem(ADMIN_SESSION_KEY);
+    if (stored) {
+      const admin = JSON.parse(stored);
+      if (admin?.token) {
+        req.headers.Authorization = `Bearer ${admin.token}`;
+      }
+    }
+  } catch {
+    sessionStorage.removeItem(ADMIN_SESSION_KEY);
+  }
+  return req;
+});
+
+AdminAPI.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    if (error?.response?.status === 401) {
+      sessionStorage.removeItem(ADMIN_SESSION_KEY);
+      if (window.location.pathname !== '/admin/login') {
+        window.location.href = '/admin/login';
+      }
+    }
+    return Promise.reject(error);
+  }
+);
+
+// ── Admin Auth ────────────────────────────────────────────
+export const adminLoginRequest = (data) => AdminAPI.post('/admin/login', data);
+export const getAdminMe = () => AdminAPI.get('/admin/me');
+export const changeAdminPassword = (data) => AdminAPI.put('/admin/change-password', data);
+
+// ── Admin Catalog ─────────────────────────────────────────
+export const getProducts = (params) => AdminAPI.get('/products', { params });
+export const createProduct = (data) => AdminAPI.post('/products', data);
+export const updateProduct = (id, data) => AdminAPI.put(`/products/${id}`, data);
+export const deleteProduct = (id) => AdminAPI.delete(`/products/${id}`);
+
+export const getCategories = () => AdminAPI.get('/categories');
+export const createCategory = (data) => AdminAPI.post('/categories', data);
+export const updateCategory = (id, data) => AdminAPI.put(`/categories/${id}`, data);
+export const deleteCategory = (id) => AdminAPI.delete(`/categories/${id}`);
+
+// ── Admin Orders & Customers ──────────────────────────────
+export const getAllOrders = () => AdminAPI.get('/orders/admin/all');
+export const updateOrderStatus = (id, data) => AdminAPI.put(`/orders/admin/${id}/status`, data);
+
+export const getAllUsers = () => AdminAPI.get('/auth/admin/users');
+export const updateUserStatus = (id, data) => AdminAPI.patch(`/auth/admin/users/${id}`, data);
+
+// ── Admin Analytics, SEO & Email Campaigns ────────────────
+export const getAnalytics = () => AdminAPI.get('/analytics');
+export const assistantSeo = (data) => AdminAPI.post('/assistant/seo', data);
+export const getMarketingAudience = () => AdminAPI.get('/marketing/subscribers');
+export const sendMarketingCampaign = (data) => AdminAPI.post('/marketing/send-campaign', data);

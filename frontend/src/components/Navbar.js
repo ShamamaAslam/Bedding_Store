@@ -84,15 +84,13 @@ const Navbar = () => {
               {/* Navigation links inside the menu */}
               <div style={styles.mobileLinksList}>
                 <Link to="/products" style={styles.mobileNavLink} onClick={() => setMobileMenuOpen(false)}>🛍️ Shop Products</Link>
+                <Link to="/room-stylist" style={styles.mobileNavLink} onClick={() => setMobileMenuOpen(false)}>✨ AI Room Stylist</Link>
                 
                 {user ? (
                   <>
                     <Link to="/wishlist" style={styles.mobileNavLink} onClick={() => setMobileMenuOpen(false)}>♡ My Wishlist</Link>
                     <Link to="/profile" style={styles.mobileNavLink} onClick={() => setMobileMenuOpen(false)}>📦 My Orders</Link>
                     <span style={styles.mobileUsername}>Logged in as: <b>{user.name}</b></span>
-                    {user.role === 'admin' && (
-                      <Link to="/admin" style={styles.mobileAdminLink} onClick={() => setMobileMenuOpen(false)}>⚙️ Admin Dashboard</Link>
-                    )}
                     <button style={styles.mobileLogoutBtn} onClick={() => { setMobileMenuOpen(false); handleLogout(); }}>Logout</button>
                   </>
                 ) : (
@@ -126,6 +124,7 @@ const Navbar = () => {
 
       <div style={styles.links}>
         <Link to="/products" style={styles.link} className="premium-link">Products</Link>
+        <Link to="/room-stylist" style={styles.link} className="premium-link">✨ AI Room Stylist</Link>
 
         {user && (
           <>
@@ -143,9 +142,6 @@ const Navbar = () => {
         {user ? (
           <>
             <span style={styles.username}>Hi, {user.name?.split(' ')[0]}</span>
-            {user.role === 'admin' && (
-              <Link to="/admin" style={styles.adminBtn} className="premium-button">⚙️ Admin</Link>
-            )}
             <button style={styles.logoutBtn} className="premium-button" onClick={handleLogout}>Logout</button>
           </>
         ) : (

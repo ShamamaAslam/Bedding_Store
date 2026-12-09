@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import axios from 'axios';
+import { resetPassword } from '../services/api';
 
 const ResetPassword = () => {
   const [password, setPassword] = useState('');
@@ -25,7 +25,7 @@ const ResetPassword = () => {
     setLoading(true);
 
     try {
-      const { data } = await axios.put(`http://localhost:5000/api/auth/resetpassword/${resettoken}`, { password });
+      const { data } = await resetPassword(resettoken, { password });
       setMessage(data.message || 'Password reset successful!');
       
       // Save the new token

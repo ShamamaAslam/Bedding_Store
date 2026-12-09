@@ -1,9 +1,29 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { subscribeNewsletter } from '../services/api';
 
 const Footer = () => {
   const currentYear = new Date().getFullYear();
   const publicUrl = process.env.PUBLIC_URL || '';
+  const [newsletterEmail, setNewsletterEmail] = useState('');
+  const [newsletterStatus, setNewsletterStatus] = useState({ text: '', isError: false });
+  const [subscribing, setSubscribing] = useState(false);
+
+  const handleSubscribe = async (e) => {
+    e.preventDefault();
+    if (!newsletterEmail.trim()) return;
+    setSubscribing(true);
+    setNewsletterStatus({ text: '', isError: false });
+    try {
+      const res = await subscribeNewsletter({ email: newsletterEmail.trim(), source: 'footer' });
+      setNewsletterStatus({ text: res.data?.message || 'Subscribed to exclusive offers!', isError: false });
+      setNewsletterEmail('');
+    } catch (err) {
+      setNewsletterStatus({ text: err.response?.data?.message || 'Subscription failed. Please try again.', isError: true });
+    } finally {
+      setSubscribing(false);
+    }
+  };
 
   return (
     <footer style={styles.footer}>
@@ -72,14 +92,24 @@ const Footer = () => {
           <div style={styles.column}>
             <h4 style={styles.columnTitle}>Newsletter</h4>
             <p style={styles.newsletterText}>Subscribe for exclusive offers and new arrivals.</p>
-            <div style={styles.newsletterForm}>
+            <form onSubmit={handleSubscribe} style={styles.newsletterForm}>
               <input
                 type="email"
                 placeholder="Enter your email"
+                value={newsletterEmail}
+                onChange={(e) => setNewsletterEmail(e.target.value)}
                 style={styles.emailInput}
+                required
               />
-              <button style={styles.subscribeBtn}>Subscribe</button>
-            </div>
+              <button type="submit" style={styles.subscribeBtn} disabled={subscribing}>
+                {subscribing ? 'Subscribing...' : 'Subscribe'}
+              </button>
+            </form>
+            {newsletterStatus.text && (
+              <p style={{ fontSize: '12px', margin: '0 0 8px', color: newsletterStatus.isError ? '#ff9b9b' : '#7fe3d4' }}>
+                {newsletterStatus.text}
+              </p>
+            )}
             <p style={styles.privacyText}>We respect your privacy. Unsubscribe anytime.</p>
           </div>
         </div>

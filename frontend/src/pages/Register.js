@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
-import { registerUser } from '../services/api';
+import { Link } from 'react-router-dom';
+import { registerUser, resendVerification } from '../services/api';
 
 const Register = () => {
   const [formData, setFormData] = useState({
@@ -9,20 +8,27 @@ const Register = () => {
     email: '',
     password: '',
     confirmPassword: '',
-    phone: ''
+    phone: '',
+    marketingOptIn: true
   });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const { login } = useAuth();
-  const navigate = useNavigate();
+  const [pendingEmail, setPendingEmail] = useState('');
+  const [statusMessage, setStatusMessage] = useState('');
+  const [resending, setResending] = useState(false);
 
   const handleChange = (e) => {
-    setFormData({ ...formData, [e.target.name]: e.target.value });
+    const { name, type, checked, value } = e.target;
+    setFormData((prev) => ({
+      ...prev,
+      [name]: type === 'checkbox' ? checked : value
+    }));
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+    setStatusMessage('');
 
     if (formData.password !== formData.confirmPassword) {
       setError('Passwords do not match');
@@ -39,16 +45,37 @@ const Register = () => {
     try {
       const { confirmPassword, ...userData } = formData;
       const res = await registerUser(userData);
-      if (res.data.success) {
-        login(res.data.user);
-        navigate('/');
+      if (res.data.success && res.data.requiresVerification) {
+        setPendingEmail(res.data.email || formData.email);
+        setStatusMessage(
+          res.data.message || 'Verification email sent! Please check your inbox and verify your email to log in.'
+        );
       } else {
         setError(res.data.message || 'Registration failed');
       }
     } catch (err) {
-      setError(err.response?.data?.message || 'Registration failed. Please try again.');
+      const errData = err.response?.data;
+      if (errData?.emailNotVerified) {
+        setPendingEmail(errData.email || formData.email);
+      }
+      setError(errData?.message || 'Registration failed. Please try again.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleResend = async () => {
+    if (!pendingEmail) return;
+    setResending(true);
+    setError('');
+    setStatusMessage('');
+    try {
+      const res = await resendVerification({ email: pendingEmail });
+      setStatusMessage(res.data?.message || 'Verification email resent! Check your inbox.');
+    } catch (err) {
+      setError(err.response?.data?.message || 'Could not resend verification email.');
+    } finally {
+      setResending(false);
     }
   };
 
@@ -59,81 +86,113 @@ const Register = () => {
         <p style={styles.subtitle}>Join Wajahat Fabrics</p>
 
         {error && <div style={styles.error}>{error}</div>}
+        {statusMessage && <div style={styles.successBox}>{statusMessage}</div>}
 
-        <form onSubmit={handleSubmit} style={styles.form}>
-          <div style={styles.inputGroup}>
-            <label style={styles.label}>Full Name</label>
-            <input
-              type="text"
-              name="name"
-              value={formData.name}
-              onChange={handleChange}
-              style={styles.input}
-              className="premium-input"
-              placeholder="Your Name"
-              required
-            />
+        {pendingEmail ? (
+          <div style={styles.verifyBox}>
+            <div style={{ fontSize: '36px', marginBottom: '10px' }}>📧</div>
+            <h3 style={{ margin: '0 0 8px', color: '#1b2b2f' }}>Check Your Email</h3>
+            <p style={{ margin: '0 0 18px', fontSize: '14px', color: '#5c4e43', lineHeight: 1.55 }}>
+              We sent a verification link to <strong>{pendingEmail}</strong>. Click that link to activate your account.
+            </p>
+            <button
+              type="button"
+              onClick={handleResend}
+              style={styles.resendBtn}
+              disabled={resending}
+            >
+              {resending ? 'Sending...' : 'Resend Verification Email'}
+            </button>
+            <p style={{ marginTop: '16px', fontSize: '14px' }}>
+              Already verified? <Link to="/login" style={styles.link}>Go to Login</Link>
+            </p>
           </div>
+        ) : (
+          <form onSubmit={handleSubmit} style={styles.form}>
+            <div style={styles.inputGroup}>
+              <label style={styles.label}>Full Name</label>
+              <input
+                type="text"
+                name="name"
+                value={formData.name}
+                onChange={handleChange}
+                style={styles.input}
+                className="premium-input"
+                placeholder="Your Name"
+                required
+              />
+            </div>
 
-          <div style={styles.inputGroup}>
-            <label style={styles.label}>Email Address</label>
-            <input
-              type="email"
-              name="email"
-              value={formData.email}
-              onChange={handleChange}
-              style={styles.input}
-              className="premium-input"
-              placeholder="your@email.com"
-              required
-            />
-          </div>
+            <div style={styles.inputGroup}>
+              <label style={styles.label}>Email Address</label>
+              <input
+                type="email"
+                name="email"
+                value={formData.email}
+                onChange={handleChange}
+                style={styles.input}
+                className="premium-input"
+                placeholder="your@email.com"
+                required
+              />
+            </div>
 
-          <div style={styles.inputGroup}>
-            <label style={styles.label}>Phone Number</label>
-            <input
-              type="tel"
-              name="phone"
-              value={formData.phone}
-              onChange={handleChange}
-              style={styles.input}
-              className="premium-input"
-              placeholder="0300-1234567"
-            />
-          </div>
+            <div style={styles.inputGroup}>
+              <label style={styles.label}>Phone Number</label>
+              <input
+                type="tel"
+                name="phone"
+                value={formData.phone}
+                onChange={handleChange}
+                style={styles.input}
+                className="premium-input"
+                placeholder="0300-1234567"
+              />
+            </div>
 
-          <div style={styles.inputGroup}>
-            <label style={styles.label}>Password</label>
-            <input
-              type="password"
-              name="password"
-              value={formData.password}
-              onChange={handleChange}
-              style={styles.input}
-              className="premium-input"
-              placeholder="••••••••"
-              required
-            />
-          </div>
+            <div style={styles.inputGroup}>
+              <label style={styles.label}>Password</label>
+              <input
+                type="password"
+                name="password"
+                value={formData.password}
+                onChange={handleChange}
+                style={styles.input}
+                className="premium-input"
+                placeholder="••••••••"
+                required
+              />
+            </div>
 
-          <div style={styles.inputGroup}>
-            <label style={styles.label}>Confirm Password</label>
-            <input
-              type="password"
-              name="confirmPassword"
-              value={formData.confirmPassword}
-              onChange={handleChange}
-              style={styles.input}
-              className="premium-input"
-              placeholder="••••••••"
-              required
-            />
-          </div>
+            <div style={styles.inputGroup}>
+              <label style={styles.label}>Confirm Password</label>
+              <input
+                type="password"
+                name="confirmPassword"
+                value={formData.confirmPassword}
+                onChange={handleChange}
+                style={styles.input}
+                className="premium-input"
+                placeholder="••••••••"
+                required
+              />
+            </div>
 
-          <button type="submit" style={styles.button} className="premium-button" disabled={loading}>
-            {loading ? 'Creating Account...' : 'Register'}
-          </button>
-        </form>
+            <label style={styles.checkboxRow}>
+              <input
+                type="checkbox"
+                name="marketingOptIn"
+                checked={formData.marketingOptIn}
+                onChange={handleChange}
+              />
+              <span>Send me exclusive offers, discount codes & new arrival emails</span>
+            </label>
+
+            <button type="submit" style={styles.button} className="premium-button" disabled={loading}>
+              {loading ? 'Creating Account...' : 'Register'}
+            </button>
+          </form>
+        )}
 
         <p style={styles.footer}>
           Already have an account? <Link to="/login" style={styles.link}>Login here</Link>
@@ -184,6 +243,29 @@ const styles = {
     marginBottom: '20px',
     fontSize: '14px'
   },
+  successBox: {
+    backgroundColor: '#e7f7ef',
+    color: '#0e5a47',
+    padding: '12px',
+    borderRadius: '10px',
+    border: '1px solid #b5e4ce',
+    marginBottom: '20px',
+    fontSize: '14px'
+  },
+  verifyBox: {
+    textAlign: 'center',
+    padding: '18px 10px'
+  },
+  resendBtn: {
+    background: '#0e7a6d',
+    color: '#fff',
+    border: 'none',
+    padding: '11px 22px',
+    borderRadius: '999px',
+    fontWeight: 700,
+    cursor: 'pointer',
+    fontSize: '14px'
+  },
   form: {
     display: 'flex',
     flexDirection: 'column',
@@ -208,6 +290,14 @@ const styles = {
     fontSize: '16px',
     outline: 'none',
     backgroundColor: 'rgba(255,255,255,0.9)'
+  },
+  checkboxRow: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '9px',
+    fontSize: '13px',
+    color: '#5a4b41',
+    cursor: 'pointer'
   },
   button: {
     background: 'linear-gradient(135deg, #0f8c7d, #0b6358 56%, #b86224)',
