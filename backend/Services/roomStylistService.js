@@ -1,12 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const axios = require('axios');
-const { getGeminiClient, getGroqClient, GEMINI_MODELS_BY_PRIORITY } = require('./aiService');
-
-const GROQ_VISION_MODELS = [
-  'meta-llama/llama-4-scout-17b-16e-instruct',
-  'meta-llama/llama-4-maverick-17b-128e-instruct'
-];
+const { getGeminiClient, GEMINI_MODELS_BY_PRIORITY } = require('./aiService');
 
 const ROOM_INPUTS_DIR = path.join(__dirname, '..', 'uploads', 'room-inputs');
 
@@ -79,40 +74,6 @@ const extractJsonObject = (rawText = '') => {
   const match = cleaned.match(/\{[\s\S]*\}/);
   if (!match) throw new Error('AI response did not contain valid JSON.');
   return JSON.parse(match[0]);
-};
-
-const analyzeWithGroqVision = async ({ base64Image, mimeType, prompt }) => {
-  const groq = getGroqClient();
-  if (!groq) throw new Error('GROQ_API_KEY not configured.');
-
-  const dataUrl = `data:${mimeType};base64,${base64Image}`;
-  let lastError = null;
-
-  for (const model of GROQ_VISION_MODELS) {
-    try {
-      const response = await groq.chat.completions.create({
-        model,
-        messages: [
-          {
-            role: 'user',
-            content: [
-              { type: 'text', text: prompt },
-              { type: 'image_url', image_url: { url: dataUrl } }
-            ]
-          }
-        ],
-        max_tokens: 1400,
-        temperature: 0.4
-      });
-      const text = response.choices[0]?.message?.content;
-      return extractJsonObject(text);
-    } catch (err) {
-      console.warn(`Room Stylist Groq vision (${model}) failed:`, err.message);
-      lastError = err;
-    }
-  }
-
-  throw lastError || new Error('Groq vision failed.');
 };
 
 const analyzeWithGeminiVision = async ({ base64Image, mimeType, prompt }) => {
@@ -285,17 +246,11 @@ const analyzeAndStyleRoom = async ({
   let aiProvider = 'catalog-matcher';
 
   try {
-    aiOutput = await analyzeWithGroqVision({ base64Image, mimeType, prompt });
-    aiProvider = 'groq-vision';
-  } catch (groqErr) {
-    console.warn('Room Stylist Groq vision unavailable, trying Gemini:', groqErr.message);
-    try {
-      aiOutput = await analyzeWithGeminiVision({ base64Image, mimeType, prompt });
-      aiProvider = 'gemini-vision';
-    } catch (geminiErr) {
-      console.warn('Room Stylist Gemini vision unavailable, using smart catalog matcher:', geminiErr.message);
-      aiOutput = buildHeuristicRecommendations({ products, roomType, stylePreference });
-    }
+    aiOutput = await analyzeWithGeminiVision({ base64Image, mimeType, prompt });
+    aiProvider = 'gemini-vision';
+  } catch (geminiErr) {
+    console.warn('Room Stylist Gemini vision unavailable, using smart catalog matcher:', geminiErr.message);
+    aiOutput = buildHeuristicRecommendations({ products, roomType, stylePreference });
   }
 
   // Strictly validate recommended product IDs against real MongoDB catalog

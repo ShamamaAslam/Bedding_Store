@@ -22,11 +22,11 @@ const GEMINI_MODELS_BY_PRIORITY = [
   'gemini-3.6-flash'
 ];
 
-// Active Groq models ordered by tool-calling & reasoning capability
+// Active Groq models ordered by tool-calling & reasoning capability (Dec 2026)
 const GROQ_MODELS_BY_PRIORITY = [
   ...(process.env.GROQ_MODEL ? [process.env.GROQ_MODEL.trim()] : []),
-  'llama-3.3-70b-versatile',
-  'llama-3.1-8b-instant'
+  'openai/gpt-oss-20b',
+  'openai/gpt-oss-120b'
 ];
 
 const geminiTools = [{
