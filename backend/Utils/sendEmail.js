@@ -15,9 +15,40 @@ const getSenderConfig = () => {
   return { email, name };
 };
 
+const sendViaBrevoSmtp = async ({ to, subject, text, html, replyTo, pass }) => {
+  const sender = getSenderConfig();
+  const smtpUser = (process.env.BREVO_SMTP_LOGIN || sender.email || '').trim();
+  if (!smtpUser || !pass) {
+    throw new Error('BREVO_SENDER_EMAIL (or BREVO_SMTP_LOGIN) is required for Brevo SMTP.');
+  }
+
+  const transporter = nodemailer.createTransport({
+    host: 'smtp-relay.brevo.com',
+    port: 587,
+    secure: false,
+    auth: { user: smtpUser, pass }
+  });
+
+  const info = await transporter.sendMail({
+    from: `${sender.name} <${sender.email || smtpUser}>`,
+    to: Array.isArray(to) ? to.join(', ') : to,
+    subject,
+    text,
+    html,
+    replyTo
+  });
+
+  return { provider: 'brevo-smtp', messageId: info.messageId };
+};
+
 const sendViaBrevoApi = async ({ to, subject, text, html, replyTo }) => {
   const apiKey = (process.env.BREVO_API_KEY || '').trim();
   if (!apiKey) return null;
+
+  // If the user pasted a Brevo SMTP key (xsmtpsib-...) into BREVO_API_KEY, route via Brevo SMTP relay automatically
+  if (apiKey.startsWith('xsmtpsib-')) {
+    return await sendViaBrevoSmtp({ to, subject, text, html, replyTo, pass: apiKey });
+  }
 
   const sender = getSenderConfig();
   if (!sender.email) {
@@ -32,9 +63,12 @@ const sendViaBrevoApi = async ({ to, subject, text, html, replyTo }) => {
     sender: { name: sender.name, email: sender.email },
     to: recipients,
     subject,
-    htmlContent: html || `<pre style="font-family:Arial,sans-serif;white-space:pre-wrap;">${escapeHtml(text || '')}</pre>`,
-    textContent: text || undefined
+    htmlContent: html || `<pre style="font-family:Arial,sans-serif;white-space:pre-wrap;">${escapeHtml(text || '')}</pre>`
   };
+
+  if (text && String(text).trim()) {
+    payload.textContent = String(text);
+  }
 
   if (replyTo) {
     payload.replyTo = typeof replyTo === 'string' ? { email: replyTo } : replyTo;

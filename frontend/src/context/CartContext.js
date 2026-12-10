@@ -2,7 +2,7 @@ import React, { createContext, useState, useContext, useEffect, useRef } from 'r
 import { getEffectivePrice } from '../utils/pricing';
 import { trackCartEvent } from '../utils/behaviorTracker';
 import { useAuth } from './AuthContext';
-import { getServerCart, syncServerCart } from '../services/api';
+import { getServerCart, syncServerCart, getProducts } from '../services/api';
 
 const CartContext = createContext();
 
@@ -174,6 +174,29 @@ export const CartProvider = ({ children }) => {
     );
   };
 
+  const refreshCartPrices = async () => {
+    try {
+      const res = await getProducts();
+      const liveProducts = Array.isArray(res.data?.products) ? res.data.products : [];
+      if (liveProducts.length === 0) return;
+      const productMap = new Map(liveProducts.map((p) => [String(p._id), p]));
+      setCartItems((prev) =>
+        prev.map((item) => {
+          const fresh = productMap.get(String(item._id));
+          if (!fresh) return item;
+          return {
+            ...fresh,
+            quantity: item.quantity,
+            selectedSize: item.selectedSize,
+            selectedColor: item.selectedColor
+          };
+        })
+      );
+    } catch {
+      // keep existing items if offline
+    }
+  };
+
   const clearCart = () => {
     setCartItems([]);
     setAppliedCoupon(null);
@@ -203,7 +226,8 @@ export const CartProvider = ({ children }) => {
         appliedCoupon,
         applyCoupon,
         clearCoupon,
-        cartUpdatedAt
+        cartUpdatedAt,
+        refreshCartPrices
       }}
     >
       {children}

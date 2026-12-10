@@ -50,7 +50,7 @@ const PAKISTAN_CITIES = {
 
 // ── Inner Checkout Form (must be inside <Elements>) ───────────────────────────
 const CheckoutForm = () => {
-  const { cartItems, totalPrice, clearCart, appliedCoupon: coupon, applyCoupon, clearCoupon } = useCart();
+  const { cartItems, totalPrice, clearCart, appliedCoupon: coupon, applyCoupon, clearCoupon, refreshCartPrices } = useCart();
   const { user } = useAuth();
   const navigate = useNavigate();
   const stripe = useStripe();
@@ -89,6 +89,11 @@ const CheckoutForm = () => {
   const discountedSubtotal = Math.max(0, totalPrice - discountAmount);
   const payableTotal = discountedSubtotal + DELIVERY_CHARGE;
   const cityOptions = PAKISTAN_CITIES[formData.state] || [];
+
+  useEffect(() => {
+    refreshCartPrices();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     trackCheckoutEvent({

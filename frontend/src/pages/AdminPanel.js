@@ -209,9 +209,11 @@ const AdminPanel = () => {
   const [testEmailInput, setTestEmailInput] = useState('');
   const [testEmailBusy, setTestEmailBusy] = useState(false);
   const [campaignBusy, setCampaignBusy] = useState(false);
+  const [campaignResult, setCampaignResult] = useState(null);
   const [campaignForm, setCampaignForm] = useState({
-    audience: 'all_opted_in',
+    audience: 'all_active',
     testEmail: '',
+    manualEmails: '',
     subject: '',
     headline: '',
     discountText: '',
@@ -478,10 +480,13 @@ const AdminPanel = () => {
   const handleSendCampaign = async (e) => {
     e.preventDefault();
     setCampaignBusy(true);
+    setCampaignResult(null);
     try {
       const res = await sendMarketingCampaign(campaignForm);
       if (res.data?.success) {
-        flash(`✅ ${res.data.message}`);
+        const msgText = res.data.message || 'Offer campaign sent!';
+        flash(`✅ ${msgText}`);
+        setCampaignResult({ type: 'success', text: msgText });
         if (campaignForm.audience !== 'test_email') {
           setCampaignForm((prev) => ({
             ...prev,
@@ -493,10 +498,14 @@ const AdminPanel = () => {
           }));
         }
       } else {
-        flash('❌ ' + (res.data?.message || 'Campaign failed'), 'error');
+        const errMsg = res.data?.message || 'Campaign failed';
+        flash('❌ ' + errMsg, 'error');
+        setCampaignResult({ type: 'error', text: errMsg });
       }
     } catch (err) {
-      flash('❌ ' + getApiErrorText(err), 'error');
+      const errMsg = getApiErrorText(err);
+      flash('❌ ' + errMsg, 'error');
+      setCampaignResult({ type: 'error', text: errMsg });
     } finally {
       setCampaignBusy(false);
     }
@@ -2614,7 +2623,13 @@ const AdminPanel = () => {
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '16px', marginBottom: '22px' }}>
               <div style={{ backgroundColor: '#fff', border: '1px solid #eee', borderRadius: '12px', padding: '16px' }}>
-                <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#666', textTransform: 'uppercase' }}>Verified Opt-in Customers</div>
+                <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#666', textTransform: 'uppercase' }}>All Opt-in Customers</div>
+                <div style={{ fontSize: '26px', fontWeight: 'bold', color: '#1a1a2e', marginTop: '6px' }}>
+                  {audienceLoading ? '...' : (audienceData?.counts?.allCustomers || 0)}
+                </div>
+              </div>
+              <div style={{ backgroundColor: '#fff', border: '1px solid #eee', borderRadius: '12px', padding: '16px' }}>
+                <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#666', textTransform: 'uppercase' }}>Verified Customers</div>
                 <div style={{ fontSize: '26px', fontWeight: 'bold', color: '#0e7a6d', marginTop: '6px' }}>
                   {audienceLoading ? '...' : (audienceData?.counts?.verifiedCustomers || 0)}
                 </div>
@@ -2623,12 +2638,6 @@ const AdminPanel = () => {
                 <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#666', textTransform: 'uppercase' }}>Newsletter Subscribers</div>
                 <div style={{ fontSize: '26px', fontWeight: 'bold', color: '#b86224', marginTop: '6px' }}>
                   {audienceLoading ? '...' : (audienceData?.counts?.newsletterSubscribers || 0)}
-                </div>
-              </div>
-              <div style={{ backgroundColor: '#fff', border: '1px solid #eee', borderRadius: '12px', padding: '16px' }}>
-                <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#666', textTransform: 'uppercase' }}>Total Unique Recipients</div>
-                <div style={{ fontSize: '26px', fontWeight: 'bold', color: '#1a1a2e', marginTop: '6px' }}>
-                  {audienceLoading ? '...' : (audienceData?.counts?.totalUniqueAudience || 0)}
                 </div>
               </div>
             </div>
@@ -2644,9 +2653,10 @@ const AdminPanel = () => {
                       value={campaignForm.audience}
                       onChange={(e) => setCampaignForm({ ...campaignForm, audience: e.target.value })}
                     >
-                      <option value="all_opted_in">All Opted-In Customers & Subscribers</option>
+                      <option value="all_active">All Active Customers & Subscribers (Recommended)</option>
                       <option value="verified_customers">Verified Opt-In Customers Only</option>
                       <option value="newsletter_subscribers">Newsletter Subscribers Only</option>
+                      <option value="manual_emails">Custom Email List (comma separated)</option>
                       <option value="test_email">Send Single Test Email</option>
                     </select>
                   </div>
@@ -2659,6 +2669,18 @@ const AdminPanel = () => {
                         placeholder="you@example.com"
                         value={campaignForm.testEmail}
                         onChange={(e) => setCampaignForm({ ...campaignForm, testEmail: e.target.value })}
+                        required
+                      />
+                    </div>
+                  ) : campaignForm.audience === 'manual_emails' ? (
+                    <div>
+                      <label style={s.label}>Recipient Emails (comma separated)</label>
+                      <input
+                        type="text"
+                        style={s.input}
+                        placeholder="a@example.com, b@example.com"
+                        value={campaignForm.manualEmails}
+                        onChange={(e) => setCampaignForm({ ...campaignForm, manualEmails: e.target.value })}
                         required
                       />
                     </div>
@@ -2728,6 +2750,21 @@ const AdminPanel = () => {
                     required
                   />
                 </div>
+
+                {campaignResult && (
+                  <div style={{
+                    padding: '12px 14px',
+                    borderRadius: '10px',
+                    marginBottom: '14px',
+                    fontSize: '13.5px',
+                    fontWeight: 600,
+                    backgroundColor: campaignResult.type === 'success' ? '#e7f7ef' : '#ffe9e7',
+                    color: campaignResult.type === 'success' ? '#0e5a47' : '#842b22',
+                    border: `1px solid ${campaignResult.type === 'success' ? '#b5e4ce' : '#efc5bf'}`
+                  }}>
+                    {campaignResult.text}
+                  </div>
+                )}
 
                 <button type="submit" style={s.saveBtn} disabled={campaignBusy}>
                   {campaignBusy ? 'Sending via Brevo...' : '🚀 Send Offer Campaign via Brevo'}

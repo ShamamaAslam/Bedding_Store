@@ -77,7 +77,11 @@ const unsubscribeNewsletter = async (req, res) => {
 
 const getAudienceStats = async (req, res) => {
   try {
-    const [verifiedOptedInUsers, activeSubscribers] = await Promise.all([
+    const [allOptedInUsers, verifiedOptedInUsers, activeSubscribers] = await Promise.all([
+      User.find({ isActive: { $ne: false }, marketingOptIn: { $ne: false } })
+        .select('name email isVerified createdAt')
+        .sort('-createdAt')
+        .lean(),
       User.find({ isVerified: true, isActive: { $ne: false }, marketingOptIn: { $ne: false } })
         .select('name email createdAt')
         .sort('-createdAt')
@@ -86,8 +90,8 @@ const getAudienceStats = async (req, res) => {
     ]);
 
     const combinedMap = new Map();
-    for (const u of verifiedOptedInUsers) {
-      combinedMap.set(u.email, { email: u.email, name: u.name, type: 'customer' });
+    for (const u of allOptedInUsers) {
+      combinedMap.set(u.email, { email: u.email, name: u.name, type: u.isVerified ? 'verified_customer' : 'customer' });
     }
     for (const s of activeSubscribers) {
       if (!combinedMap.has(s.email)) {
@@ -98,6 +102,7 @@ const getAudienceStats = async (req, res) => {
     res.json({
       success: true,
       counts: {
+        allCustomers: allOptedInUsers.length,
         verifiedCustomers: verifiedOptedInUsers.length,
         newsletterSubscribers: activeSubscribers.length,
         totalUniqueAudience: combinedMap.size
@@ -112,8 +117,9 @@ const getAudienceStats = async (req, res) => {
 const sendOfferCampaign = async (req, res) => {
   try {
     const {
-      audience = 'all_opted_in',
+      audience = 'all_active',
       testEmail = '',
+      manualEmails = '',
       subject,
       headline,
       message,
@@ -135,21 +141,28 @@ const sendOfferCampaign = async (req, res) => {
         return res.status(400).json({ success: false, message: 'Valid test email is required.' });
       }
       recipients = [{ email: clean, name: 'Test Recipient' }];
+    } else if (audience === 'manual_emails') {
+      const parsed = String(manualEmails || '')
+        .split(/[\s,;]+/)
+        .map((e) => e.trim().toLowerCase())
+        .filter((e) => /^\S+@\S+\.\S+$/.test(e));
+      recipients = Array.from(new Set(parsed)).map((email) => ({ email, name: 'Valued Customer' }));
     } else {
       const recipientMap = new Map();
 
-      if (audience === 'all_opted_in' || audience === 'verified_customers') {
-        const users = await User.find({
-          isVerified: true,
+      if (audience === 'all_active' || audience === 'all_opted_in' || audience === 'verified_customers') {
+        const userFilter = {
           isActive: { $ne: false },
-          marketingOptIn: { $ne: false }
-        }).select('email name').lean();
+          marketingOptIn: { $ne: false },
+          ...(audience === 'verified_customers' ? { isVerified: true } : {})
+        };
+        const users = await User.find(userFilter).select('email name').lean();
         for (const u of users) {
           recipientMap.set(u.email, { email: u.email, name: u.name || 'Valued Customer' });
         }
       }
 
-      if (audience === 'all_opted_in' || audience === 'newsletter_subscribers') {
+      if (audience === 'all_active' || audience === 'all_opted_in' || audience === 'newsletter_subscribers') {
         const subs = await Subscriber.find({ isSubscribed: true }).select('email name').lean();
         for (const s of subs) {
           if (!recipientMap.has(s.email)) {
@@ -162,7 +175,10 @@ const sendOfferCampaign = async (req, res) => {
     }
 
     if (recipients.length === 0) {
-      return res.status(400).json({ success: false, message: 'No opted-in recipients found for the selected audience.' });
+      return res.status(400).json({
+        success: false,
+        message: 'No opted-in recipients found for the selected audience. Try "All Active Customers & Subscribers" or "Send Single Test Email".'
+      });
     }
 
     const frontendUrl = getFrontendBaseUrl();
@@ -201,7 +217,9 @@ const sendOfferCampaign = async (req, res) => {
 
     res.json({
       success: sent > 0,
-      message: `Campaign processed: ${sent} sent, ${failed.length} failed.`,
+      message: sent > 0
+        ? `Campaign sent: ${sent} delivered${failed.length ? `, ${failed.length} failed (${failed[0]?.error || ''})` : ''}.`
+        : `Campaign failed to send (${failed[0]?.error || 'Check Brevo configuration in Diagnostics above'}).`,
       sent,
       failedCount: failed.length,
       failed: failed.slice(0, 10)

@@ -99,7 +99,12 @@ const RoomStylist = () => {
   };
 
   const handleAddProduct = (product) => {
-    addToCart(product, 1, product?.sizes?.[0] || 'Standard', product?.colors?.[0] || '');
+    addToCart({
+      ...product,
+      quantity: 1,
+      selectedSize: product?.sizes?.[0] || 'Standard',
+      selectedColor: product?.colors?.[0] || ''
+    });
     setAddedIds((prev) => ({ ...prev, [product._id]: true }));
     setTimeout(() => {
       setAddedIds((prev) => ({ ...prev, [product._id]: false }));
