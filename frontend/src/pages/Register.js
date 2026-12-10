@@ -13,6 +13,8 @@ const Register = () => {
   });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [pendingEmail, setPendingEmail] = useState('');
   const [statusMessage, setStatusMessage] = useState('');
   const [resending, setResending] = useState(false);
@@ -150,32 +152,48 @@ const Register = () => {
               />
             </div>
 
-            <div style={styles.inputGroup}>
+            <div style={{ ...styles.inputGroup, position: 'relative' }}>
               <label style={styles.label}>Password</label>
               <input
-                type="password"
+                type={showPassword ? 'text' : 'password'}
                 name="password"
                 value={formData.password}
                 onChange={handleChange}
-                style={styles.input}
+                style={{ ...styles.input, paddingRight: '44px' }}
                 className="premium-input"
                 placeholder="••••••••"
                 required
               />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                style={styles.eyeBtn}
+              >
+                {showPassword ? '🙈' : '👁️'}
+              </button>
             </div>
 
-            <div style={styles.inputGroup}>
+            <div style={{ ...styles.inputGroup, position: 'relative' }}>
               <label style={styles.label}>Confirm Password</label>
               <input
-                type="password"
+                type={showConfirmPassword ? 'text' : 'password'}
                 name="confirmPassword"
                 value={formData.confirmPassword}
                 onChange={handleChange}
-                style={styles.input}
+                style={{ ...styles.input, paddingRight: '44px' }}
                 className="premium-input"
                 placeholder="••••••••"
                 required
               />
+              <button
+                type="button"
+                onClick={() => setShowConfirmPassword((prev) => !prev)}
+                aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
+                style={styles.eyeBtn}
+              >
+                {showConfirmPassword ? '🙈' : '👁️'}
+              </button>
             </div>
 
             <label style={styles.checkboxRow}>
@@ -298,6 +316,16 @@ const styles = {
     fontSize: '13px',
     color: '#5a4b41',
     cursor: 'pointer'
+  },
+  eyeBtn: {
+    position: 'absolute',
+    right: '12px',
+    top: '33px',
+    background: 'none',
+    border: 'none',
+    cursor: 'pointer',
+    fontSize: '17px',
+    color: '#555'
   },
   button: {
     background: 'linear-gradient(135deg, #0f8c7d, #0b6358 56%, #b86224)',

@@ -6,7 +6,9 @@ const {
   subscribeNewsletter,
   unsubscribeNewsletter,
   getAudienceStats,
-  sendOfferCampaign
+  sendOfferCampaign,
+  getEmailServiceStatus,
+  sendTestEmail
 } = require('../Controllers/EmailCampaignController');
 
 const subscribeLimiter = rateLimiter({
@@ -19,5 +21,7 @@ router.post('/subscribe', subscribeLimiter, subscribeNewsletter);
 router.get('/unsubscribe', unsubscribeNewsletter);
 router.get('/subscribers', adminProtect, getAudienceStats);
 router.post('/send-campaign', adminProtect, sendOfferCampaign);
+router.get('/email-status', adminProtect, getEmailServiceStatus);
+router.post('/test-email', adminProtect, sendTestEmail);
 
 module.exports = router;

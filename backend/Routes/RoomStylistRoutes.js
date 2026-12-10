@@ -2,7 +2,13 @@ const express = require('express');
 const multer = require('multer');
 const router = express.Router();
 const rateLimiter = require('../Middleware/rateLimiter');
-const { styleRoomFromPhoto } = require('../Controllers/RoomStylistController');
+const { adminProtect } = require('../Middleware/AdminMiddleware');
+const {
+  getPublicRoomStylistConfig,
+  getAdminRoomStylistConfig,
+  updateAdminRoomStylistConfig,
+  styleRoomFromPhoto
+} = require('../Controllers/RoomStylistController');
 
 const roomUpload = multer({
   storage: multer.memoryStorage(),
@@ -18,7 +24,7 @@ const roomUpload = multer({
 
 const stylistLimiter = rateLimiter({
   windowMs: 15 * 60 * 1000,
-  max: 15,
+  max: 20,
   message: 'Too many room styling requests. Please wait a few minutes and try again.'
 });
 
@@ -29,6 +35,9 @@ const handleUpload = (req, res, next) => {
   });
 };
 
+router.get('/config', getPublicRoomStylistConfig);
 router.post('/analyze', stylistLimiter, handleUpload, styleRoomFromPhoto);
+router.get('/admin/config', adminProtect, getAdminRoomStylistConfig);
+router.put('/admin/config', adminProtect, updateAdminRoomStylistConfig);
 
 module.exports = router;

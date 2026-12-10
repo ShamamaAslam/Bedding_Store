@@ -12,7 +12,11 @@ import {
   assistantSeo,
   getAnalytics,
   getMarketingAudience,
-  sendMarketingCampaign
+  sendMarketingCampaign,
+  getEmailStatus,
+  sendTestEmail,
+  getAdminRoomStylistConfig,
+  updateAdminRoomStylistConfig
 } from '../services/adminApi';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -194,6 +198,9 @@ const AdminPanel = () => {
   // ── Email Campaigns (Brevo) State ────────────────────────
   const [audienceData, setAudienceData] = useState(null);
   const [audienceLoading, setAudienceLoading] = useState(false);
+  const [emailStatus, setEmailStatus] = useState(null);
+  const [testEmailInput, setTestEmailInput] = useState('');
+  const [testEmailBusy, setTestEmailBusy] = useState(false);
   const [campaignBusy, setCampaignBusy] = useState(false);
   const [campaignForm, setCampaignForm] = useState({
     audience: 'all_opted_in',
@@ -205,6 +212,24 @@ const AdminPanel = () => {
     message: '',
     ctaLabel: 'Shop Offer Now',
     ctaPath: '/products'
+  });
+
+  // ── AI Room Stylist Admin Control State ──────────────────
+  const [roomConfigLoading, setRoomConfigLoading] = useState(false);
+  const [roomConfigSaving, setRoomConfigSaving] = useState(false);
+  const [roomConfig, setRoomConfig] = useState({
+    isEnabled: true,
+    allowedCategories: [],
+    excludedProductIds: [],
+    maxRecommendations: 4,
+    includeOutOfStock: false,
+    previewMode: 'ai_and_moodboard',
+    customInstructions: '',
+    roomTypesText: 'Auto-detect, Bedroom, Living Room, Guest Room, Lounge, Prayer Corner',
+    stylePresetsText: 'Luxury Modern, Warm Neutral, Royal Classic, Minimalist Cozy, Soft Pastel',
+    totalAnalyses: 0,
+    lastAnalyzedAt: null,
+    recentLogs: []
   });
 
   const [newCategory, setNewCategory] = useState({ name: '', description: '', image: '' });
@@ -289,17 +314,91 @@ const AdminPanel = () => {
     if (tab === 'users') loadUsers();
     if (tab === 'analytics') loadAnalytics();
     if (tab === 'campaigns') loadAudience();
+    if (tab === 'room_stylist') loadRoomConfig();
   }, [tab]);
+
+  const loadRoomConfig = async () => {
+    try {
+      setRoomConfigLoading(true);
+      const res = await getAdminRoomStylistConfig();
+      const cfg = res?.data?.config;
+      if (cfg) {
+        setRoomConfig({
+          isEnabled: cfg.isEnabled !== false,
+          allowedCategories: Array.isArray(cfg.allowedCategories) ? cfg.allowedCategories : [],
+          excludedProductIds: Array.isArray(cfg.excludedProductIds) ? cfg.excludedProductIds : [],
+          maxRecommendations: cfg.maxRecommendations || 4,
+          includeOutOfStock: Boolean(cfg.includeOutOfStock),
+          previewMode: cfg.previewMode || 'ai_and_moodboard',
+          customInstructions: cfg.customInstructions || '',
+          roomTypesText: (cfg.roomTypes || []).join(', '),
+          stylePresetsText: (cfg.stylePresets || []).join(', '),
+          totalAnalyses: cfg.totalAnalyses || 0,
+          lastAnalyzedAt: cfg.lastAnalyzedAt || null,
+          recentLogs: Array.isArray(cfg.recentLogs) ? cfg.recentLogs : []
+        });
+      }
+    } catch (err) {
+      flash('❌ ' + getApiErrorText(err), 'error');
+    } finally {
+      setRoomConfigLoading(false);
+    }
+  };
+
+  const handleSaveRoomConfig = async (e) => {
+    e.preventDefault();
+    setRoomConfigSaving(true);
+    try {
+      const payload = {
+        isEnabled: roomConfig.isEnabled,
+        allowedCategories: roomConfig.allowedCategories,
+        excludedProductIds: roomConfig.excludedProductIds,
+        maxRecommendations: Number(roomConfig.maxRecommendations) || 4,
+        includeOutOfStock: roomConfig.includeOutOfStock,
+        previewMode: roomConfig.previewMode,
+        customInstructions: roomConfig.customInstructions,
+        roomTypes: roomConfig.roomTypesText.split(',').map(v => v.trim()).filter(Boolean),
+        stylePresets: roomConfig.stylePresetsText.split(',').map(v => v.trim()).filter(Boolean)
+      };
+      const res = await updateAdminRoomStylistConfig(payload);
+      if (res.data?.success) {
+        flash('✅ AI Room Stylist settings saved!');
+        await loadRoomConfig();
+      }
+    } catch (err) {
+      flash('❌ ' + getApiErrorText(err), 'error');
+    } finally {
+      setRoomConfigSaving(false);
+    }
+  };
 
   const loadAudience = async () => {
     try {
       setAudienceLoading(true);
-      const res = await getMarketingAudience();
-      if (res?.data?.success) setAudienceData(res.data);
+      const [audRes, statusRes] = await Promise.all([
+        getMarketingAudience(),
+        getEmailStatus().catch(() => null)
+      ]);
+      if (audRes?.data?.success) setAudienceData(audRes.data);
+      if (statusRes?.data?.status) setEmailStatus(statusRes.data.status);
     } catch (err) {
       console.error('Audience load error:', err);
     } finally {
       setAudienceLoading(false);
+    }
+  };
+
+  const handleSendTestEmail = async (e) => {
+    e.preventDefault();
+    if (!testEmailInput.trim()) return;
+    setTestEmailBusy(true);
+    try {
+      const res = await sendTestEmail({ email: testEmailInput.trim() });
+      flash(`✅ ${res.data?.message || 'Test email sent!'}`);
+    } catch (err) {
+      flash('❌ ' + getApiErrorText(err), 'error');
+    } finally {
+      setTestEmailBusy(false);
     }
   };
 
@@ -908,6 +1007,7 @@ const AdminPanel = () => {
           { id: 'categories', label: '📦 Categories' },
           { id: 'orders', label: '📋 Orders' },
           { id: 'users', label: '👥 Customers' },
+          { id: 'room_stylist', label: '🎨 AI Room Stylist' },
           { id: 'campaigns', label: '📧 Offer Emails (Brevo)' },
           { id: 'analytics', label: '📊 Analytics' },
         ].map(t => (
@@ -2220,10 +2320,202 @@ const AdminPanel = () => {
           </>
         )}
 
+        {/* ── AI ROOM STYLIST CONTROL TAB ── */}
+        {tab === 'room_stylist' && (
+          <>
+            <h2 style={s.heading}>🎨 AI Room Stylist Control Center</h2>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px', marginBottom: '22px' }}>
+              <div style={{ backgroundColor: '#fff', border: '1px solid #eee', borderRadius: '12px', padding: '16px' }}>
+                <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#666', textTransform: 'uppercase' }}>Feature Status</div>
+                <div style={{ fontSize: '22px', fontWeight: 'bold', color: roomConfig.isEnabled ? '#0e7a6d' : '#e74c3c', marginTop: '6px' }}>
+                  {roomConfig.isEnabled ? '🟢 Active on Store' : '🔴 Paused'}
+                </div>
+              </div>
+              <div style={{ backgroundColor: '#fff', border: '1px solid #eee', borderRadius: '12px', padding: '16px' }}>
+                <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#666', textTransform: 'uppercase' }}>Total Room Analyses</div>
+                <div style={{ fontSize: '26px', fontWeight: 'bold', color: '#1a1a2e', marginTop: '6px' }}>
+                  {roomConfigLoading ? '...' : roomConfig.totalAnalyses}
+                </div>
+              </div>
+              <div style={{ backgroundColor: '#fff', border: '1px solid #eee', borderRadius: '12px', padding: '16px' }}>
+                <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#666', textTransform: 'uppercase' }}>Last Used</div>
+                <div style={{ fontSize: '15px', fontWeight: 'bold', color: '#555', marginTop: '10px' }}>
+                  {roomConfig.lastAnalyzedAt ? new Date(roomConfig.lastAnalyzedAt).toLocaleString() : 'No scans yet'}
+                </div>
+              </div>
+            </div>
+
+            <div style={s.formCard}>
+              <h3 style={{ marginTop: 0, color: '#1a1a2e' }}>Stylist Rules & Catalog Controls</h3>
+              <form onSubmit={handleSaveRoomConfig}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '20px', marginBottom: '18px' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontWeight: 600 }}>
+                    <input
+                      type="checkbox"
+                      checked={roomConfig.isEnabled}
+                      onChange={(e) => setRoomConfig({ ...roomConfig, isEnabled: e.target.checked })}
+                    />
+                    <span>Enable AI Room Stylist for Customers (`/room-stylist`)</span>
+                  </label>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontWeight: 600 }}>
+                    <input
+                      type="checkbox"
+                      checked={roomConfig.includeOutOfStock}
+                      onChange={(e) => setRoomConfig({ ...roomConfig, includeOutOfStock: e.target.checked })}
+                    />
+                    <span>Allow recommending Out-of-Stock products</span>
+                  </label>
+                </div>
+
+                <div style={s.grid2}>
+                  <div>
+                    <label style={s.label}>Max Recommended Products (1–8)</label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="8"
+                      style={s.input}
+                      value={roomConfig.maxRecommendations}
+                      onChange={(e) => setRoomConfig({ ...roomConfig, maxRecommendations: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label style={s.label}>Demo Preview Mode</label>
+                    <select
+                      style={s.input}
+                      value={roomConfig.previewMode}
+                      onChange={(e) => setRoomConfig({ ...roomConfig, previewMode: e.target.value })}
+                    >
+                      <option value="ai_and_moodboard">AI Concept Render + Moodboard Fallback</option>
+                      <option value="moodboard_only">Fast Room Moodboard Overlay Only</option>
+                      <option value="ai_only">AI Preview Image Only</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div style={{ marginBottom: '16px' }}>
+                  <label style={s.label}>Allowed Product Categories (leave all unchecked to allow every category)</label>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', marginTop: '6px' }}>
+                    {categories.map((cat) => {
+                      const checked = roomConfig.allowedCategories.includes(cat._id);
+                      return (
+                        <label key={cat._id} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '6px 12px', borderRadius: '999px', border: '1px solid #ddd', background: checked ? '#e8f7f4' : '#fff', cursor: 'pointer', fontSize: '13px' }}>
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              const next = e.target.checked
+                                ? [...roomConfig.allowedCategories, cat._id]
+                                : roomConfig.allowedCategories.filter((id) => id !== cat._id);
+                              setRoomConfig({ ...roomConfig, allowedCategories: next });
+                            }}
+                          />
+                          <span>{cat.name}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div style={s.grid2}>
+                  <div>
+                    <label style={s.label}>Room Type Options (comma separated)</label>
+                    <input
+                      style={s.input}
+                      value={roomConfig.roomTypesText}
+                      onChange={(e) => setRoomConfig({ ...roomConfig, roomTypesText: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label style={s.label}>Style Preset Options (comma separated)</label>
+                    <input
+                      style={s.input}
+                      value={roomConfig.stylePresetsText}
+                      onChange={(e) => setRoomConfig({ ...roomConfig, stylePresetsText: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                <div style={{ marginBottom: '16px' }}>
+                  <label style={s.label}>Custom Brand Styling Instructions for AI</label>
+                  <textarea
+                    style={{ ...s.input, minHeight: '90px', resize: 'vertical' }}
+                    placeholder="e.g. Prioritize breathable Pakistani cotton bedsheets for bright rooms and blackout velvet curtains for large windows..."
+                    value={roomConfig.customInstructions}
+                    onChange={(e) => setRoomConfig({ ...roomConfig, customInstructions: e.target.value })}
+                  />
+                </div>
+
+                <button type="submit" style={s.saveBtn} disabled={roomConfigSaving}>
+                  {roomConfigSaving ? 'Saving Settings...' : '💾 Save AI Room Stylist Settings'}
+                </button>
+              </form>
+            </div>
+
+            {roomConfig.recentLogs?.length > 0 && (
+              <div style={{ marginTop: '22px' }}>
+                <h3 style={{ color: '#1a1a2e' }}>Recent Customer Room Styling Requests</h3>
+                <div style={s.tableWrap}>
+                  <table style={s.table}>
+                    <thead>
+                      <tr style={s.thead}>
+                        {['Room Type', 'Style', 'AI Provider', 'Recommended Store Products', 'Time'].map(h => (
+                          <th key={h} style={s.th}>{h}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {roomConfig.recentLogs.map((log, idx) => (
+                        <tr key={idx} style={{ backgroundColor: idx % 2 === 0 ? '#fff' : '#fafafa' }}>
+                          <td style={s.td}><b>{log.roomType}</b></td>
+                          <td style={s.td}>{log.stylePreference}</td>
+                          <td style={s.td}>{log.provider}</td>
+                          <td style={s.td}>{(log.recommendedProductNames || []).join(', ') || '—'}</td>
+                          <td style={s.td}>{log.createdAt ? new Date(log.createdAt).toLocaleString() : '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+
         {/* ── EMAIL CAMPAIGNS TAB (BREVO) ── */}
         {tab === 'campaigns' && (
           <>
             <h2 style={s.heading}>📧 Promotional & Offer Emails (Brevo)</h2>
+
+            {/* Brevo Connection Diagnostics & Test */}
+            <div style={{ ...s.formCard, marginBottom: '20px', borderLeft: `4px solid ${emailStatus?.hasBrevoKey && emailStatus?.senderEmail ? '#0e7a6d' : '#e67e22'}` }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', alignItems: 'center' }}>
+                <div>
+                  <h3 style={{ margin: '0 0 6px', color: '#1a1a2e' }}>Brevo Delivery Diagnostics</h3>
+                  <div style={{ fontSize: '13px', color: '#555' }}>
+                    Provider: <b>{emailStatus?.provider || 'checking...'}</b> • Brevo API Key:{' '}
+                    <b style={{ color: emailStatus?.hasBrevoKey ? '#0e7a6d' : '#e74c3c' }}>
+                      {emailStatus?.hasBrevoKey ? 'Configured' : 'Missing on Render'}
+                    </b>{' '}
+                    • Sender: <b>{emailStatus?.senderEmail || 'Missing BREVO_SENDER_EMAIL'}</b>
+                  </div>
+                </div>
+                <form onSubmit={handleSendTestEmail} style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                  <input
+                    type="email"
+                    placeholder="Test recipient email"
+                    value={testEmailInput}
+                    onChange={(e) => setTestEmailInput(e.target.value)}
+                    style={{ ...s.input, width: '220px' }}
+                    required
+                  />
+                  <button type="submit" style={s.editBtn} disabled={testEmailBusy}>
+                    {testEmailBusy ? 'Testing...' : 'Send Test Email'}
+                  </button>
+                </form>
+              </div>
+            </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '16px', marginBottom: '22px' }}>
               <div style={{ backgroundColor: '#fff', border: '1px solid #eee', borderRadius: '12px', padding: '16px' }}>

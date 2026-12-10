@@ -211,9 +211,64 @@ const sendOfferCampaign = async (req, res) => {
   }
 };
 
+const getEmailServiceStatus = async (req, res) => {
+  const hasBrevoKey = Boolean((process.env.BREVO_API_KEY || '').trim());
+  const senderEmail = (process.env.BREVO_SENDER_EMAIL || process.env.FROM_EMAIL || process.env.SMTP_EMAIL || '').trim();
+  const senderName = (process.env.BREVO_SENDER_NAME || process.env.FROM_NAME || 'Wajahat Fabrics').trim();
+  const hasSmtp = Boolean((process.env.SMTP_HOST || '').trim() && (process.env.SMTP_EMAIL || '').trim() && (process.env.SMTP_PASSWORD || '').trim());
+
+  res.json({
+    success: true,
+    status: {
+      provider: hasBrevoKey ? 'brevo-api' : (hasSmtp ? 'smtp' : 'none'),
+      hasBrevoKey,
+      hasSmtp,
+      senderEmail,
+      senderName,
+      frontendUrl: getFrontendBaseUrl()
+    }
+  });
+};
+
+const sendTestEmail = async (req, res) => {
+  try {
+    const targetEmail = String(req.body?.email || '').trim().toLowerCase();
+    if (!targetEmail || !/^\S+@\S+\.\S+$/.test(targetEmail)) {
+      return res.status(400).json({ success: false, message: 'Valid recipient email is required.' });
+    }
+
+    const result = await sendEmail({
+      email: targetEmail,
+      subject: 'Brevo Test Email — Wajahat Fabrics',
+      message: 'Your Wajahat Fabrics email delivery is working properly!',
+      html: buildOfferCampaignEmailHtml({
+        headline: 'Email Delivery Connected!',
+        message: 'Your Wajahat Fabrics store email configuration (verification + promotional campaigns) is working properly.',
+        discountText: 'SYSTEM TEST',
+        ctaLabel: 'Open Store',
+        ctaUrl: getFrontendBaseUrl()
+      })
+    });
+
+    res.json({
+      success: true,
+      message: `Test email sent successfully via ${result?.provider || 'email service'}!`,
+      provider: result?.provider,
+      messageId: result?.messageId
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: error.message || 'Failed to send test email.'
+    });
+  }
+};
+
 module.exports = {
   subscribeNewsletter,
   unsubscribeNewsletter,
   getAudienceStats,
-  sendOfferCampaign
+  sendOfferCampaign,
+  getEmailServiceStatus,
+  sendTestEmail
 };

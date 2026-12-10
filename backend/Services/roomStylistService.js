@@ -39,13 +39,14 @@ const buildCatalogContext = (products = []) =>
     shades: p.shadeCategories || []
   }));
 
-const buildStylistPrompt = ({ catalog, roomType, stylePreference, notes }) => `You are an expert interior textile stylist for Wajahat Fabrics (WF Bedding Store).
-Analyze the user's uploaded room/house photograph carefully and recommend 3 to 5 REAL products strictly from our store catalog below that will elevate the room's look.
+const buildStylistPrompt = ({ catalog, roomType, stylePreference, notes, maxRecommendations = 4, customInstructions = '' }) => `You are an expert interior textile stylist for Wajahat Fabrics (WF Bedding Store).
+Analyze the user's uploaded room/house photograph carefully and recommend ${Math.max(1, Math.min(8, maxRecommendations))} REAL products strictly from our store catalog below that will elevate the room's look.
 
 User preferences:
 - Room type hint: ${roomType || 'Auto-detect from photo'}
 - Style preference: ${stylePreference || 'Elevated Cozy Luxury'}
 - Extra notes: ${notes || 'None'}
+${customInstructions ? `- Store Stylist Guidelines: ${customInstructions}` : ''}
 
 STORE CATALOG (ONLY choose product IDs from this exact JSON list):
 ${JSON.stringify(catalog)}
@@ -236,11 +237,15 @@ const analyzeAndStyleRoom = async ({
   roomType,
   stylePreference,
   notes,
-  publicBaseUrl
+  publicBaseUrl,
+  maxRecommendations = 4,
+  previewMode = 'ai_and_moodboard',
+  customInstructions = ''
 }) => {
+  const targetCount = Math.max(1, Math.min(8, Number(maxRecommendations) || 4));
   const base64Image = imageBuffer.toString('base64');
   const catalog = buildCatalogContext(products);
-  const prompt = buildStylistPrompt({ catalog, roomType, stylePreference, notes });
+  const prompt = buildStylistPrompt({ catalog, roomType, stylePreference, notes, maxRecommendations: targetCount, customInstructions });
 
   let aiOutput = null;
   let aiProvider = 'catalog-matcher';
@@ -261,6 +266,7 @@ const analyzeAndStyleRoom = async ({
   const usedIds = new Set();
 
   for (const rec of rawRecs) {
+    if (validatedRecs.length >= targetCount) break;
     const pid = String(rec?.productId || '').trim();
     const productDoc = productMap.get(pid);
     if (productDoc && !usedIds.has(pid)) {
@@ -273,11 +279,11 @@ const analyzeAndStyleRoom = async ({
     }
   }
 
-  // Ensure at least 3 real catalog products if AI picked fewer valid IDs
-  if (validatedRecs.length < 3) {
+  // Ensure up to targetCount real catalog products if AI picked fewer valid IDs
+  if (validatedRecs.length < Math.min(3, targetCount)) {
     const fallback = buildHeuristicRecommendations({ products, roomType, stylePreference });
     for (const rec of fallback.recommendedProducts) {
-      if (validatedRecs.length >= 4) break;
+      if (validatedRecs.length >= targetCount) break;
       const pid = String(rec.productId);
       const productDoc = productMap.get(pid);
       if (productDoc && !usedIds.has(pid)) {
@@ -296,12 +302,14 @@ const analyzeAndStyleRoom = async ({
     ? `${aiOutput.demoImagePrompt} Featuring ${productNamesList}.`
     : `Photorealistic interior makeover of this ${roomType || 'room'} styled with ${productNamesList}, cozy luxury home textiles, natural lighting.`;
 
-  const previewResult = await generateDemoPreviewImage({
-    prompt: finalPrompt,
-    uploadedBuffer: imageBuffer,
-    uploadedMimeType: mimeType,
-    publicBaseUrl
-  });
+  const previewResult = previewMode === 'moodboard_only'
+    ? { previewImage: null, fallbackRemoteUrl: null, previewMode: 'moodboard-only' }
+    : await generateDemoPreviewImage({
+      prompt: finalPrompt,
+      uploadedBuffer: imageBuffer,
+      uploadedMimeType: mimeType,
+      publicBaseUrl
+    });
 
   return {
     provider: aiProvider,

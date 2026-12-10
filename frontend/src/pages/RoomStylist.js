@@ -1,15 +1,20 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { analyzeRoomPhoto } from '../services/api';
+import { analyzeRoomPhoto, getRoomStylistConfig } from '../services/api';
 import { useCart } from '../context/CartContext';
 import { getProductImage } from '../utils/productImage';
 import { getEffectivePrice } from '../utils/pricing';
 
-const ROOM_TYPES = ['Auto-detect', 'Bedroom', 'Living Room', 'Guest Room', 'Lounge', 'Prayer Corner'];
-const STYLE_PRESETS = ['Luxury Modern', 'Warm Neutral', 'Royal Classic', 'Minimalist Cozy', 'Soft Pastel'];
+const DEFAULT_ROOM_TYPES = ['Auto-detect', 'Bedroom', 'Living Room', 'Guest Room', 'Lounge', 'Prayer Corner'];
+const DEFAULT_STYLE_PRESETS = ['Luxury Modern', 'Warm Neutral', 'Royal Classic', 'Minimalist Cozy', 'Soft Pastel'];
 
 const RoomStylist = () => {
   const { addToCart } = useCart();
+  const [stylistConfig, setStylistConfig] = useState({
+    isEnabled: true,
+    roomTypes: DEFAULT_ROOM_TYPES,
+    stylePresets: DEFAULT_STYLE_PRESETS
+  });
   const [selectedFile, setSelectedFile] = useState(null);
   const [previewSrc, setPreviewSrc] = useState('');
   const [roomType, setRoomType] = useState('Auto-detect');
@@ -20,6 +25,26 @@ const RoomStylist = () => {
   const [result, setResult] = useState(null);
   const [addedIds, setAddedIds] = useState({});
   const [demoImgFailed, setDemoImgFailed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    getRoomStylistConfig()
+      .then((res) => {
+        if (!active || !res.data?.config) return;
+        const cfg = res.data.config;
+        const nextRooms = Array.isArray(cfg.roomTypes) && cfg.roomTypes.length > 0 ? cfg.roomTypes : DEFAULT_ROOM_TYPES;
+        const nextStyles = Array.isArray(cfg.stylePresets) && cfg.stylePresets.length > 0 ? cfg.stylePresets : DEFAULT_STYLE_PRESETS;
+        setStylistConfig({
+          isEnabled: cfg.isEnabled !== false,
+          roomTypes: nextRooms,
+          stylePresets: nextStyles
+        });
+        setRoomType((prev) => (nextRooms.includes(prev) ? prev : nextRooms[0]));
+        setStylePreference((prev) => (nextStyles.includes(prev) ? prev : nextStyles[0]));
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
 
   const handleFileChange = (file) => {
     if (!file) return;
@@ -95,6 +120,18 @@ const RoomStylist = () => {
       </div>
 
       <div style={styles.container}>
+        {stylistConfig.isEnabled === false ? (
+          <div style={{ ...styles.uploadCard, textAlign: 'center', padding: '44px 24px' }}>
+            <div style={{ fontSize: '42px', marginBottom: '12px' }}>🛠️</div>
+            <h2 style={{ margin: '0 0 8px', color: '#1b2b2f' }}>AI Room Stylist is Temporarily Paused</h2>
+            <p style={{ margin: '0 0 20px', color: '#5c4e43' }}>
+              Our store team is updating our AI styling presets. Please browse our full collection in the meantime!
+            </p>
+            <Link to="/products" style={{ ...styles.submitBtn, textDecoration: 'none', display: 'inline-block' }}>
+              Browse Store Products
+            </Link>
+          </div>
+        ) : (
         <form onSubmit={handleSubmit} style={styles.uploadCard}>
           <div style={styles.uploadGrid}>
             <label
@@ -130,7 +167,7 @@ const RoomStylist = () => {
               <div>
                 <label style={styles.label}>Room Type</label>
                 <div style={styles.chipWrap}>
-                  {ROOM_TYPES.map((rt) => (
+                  {stylistConfig.roomTypes.map((rt) => (
                     <button
                       key={rt}
                       type="button"
@@ -146,7 +183,7 @@ const RoomStylist = () => {
               <div>
                 <label style={styles.label}>Desired Look</label>
                 <div style={styles.chipWrap}>
-                  {STYLE_PRESETS.map((st) => (
+                  {stylistConfig.stylePresets.map((st) => (
                     <button
                       key={st}
                       type="button"
@@ -177,6 +214,7 @@ const RoomStylist = () => {
             </div>
           </div>
         </form>
+        )}
 
         {result && (
           <div style={styles.resultsSection}>

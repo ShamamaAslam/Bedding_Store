@@ -22,7 +22,7 @@ const rateLimiter = require('../Middleware/rateLimiter');
 
 const loginLimiter = rateLimiter({ windowMs: 15 * 60 * 1000, max: 10, message: 'Too many login attempts, please try again in 15 minutes.' });
 const forgotPasswordLimiter = rateLimiter({ windowMs: 15 * 60 * 1000, max: 5, message: 'Too many password reset attempts, please try again in 15 minutes.' });
-const verifyResendLimiter = rateLimiter({ windowMs: 15 * 60 * 1000, max: 5, message: 'Too many verification email requests, please wait 15 minutes.' });
+const verifyResendLimiter = rateLimiter({ windowMs: 15 * 60 * 1000, max: 15, message: 'Too many verification email requests, please wait 15 minutes.' });
 
 // ── Public ────────────────────────────────────────────────
 router.post('/register', registerUser);

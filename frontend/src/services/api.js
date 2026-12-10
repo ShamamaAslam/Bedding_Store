@@ -101,6 +101,7 @@ export const verifyPayfastSession = (data) => API.post('/payment/payfast/verify'
 // ── AI Assistant & Room Stylist ───────────────────────────
 export const assistantChat = (data) => API.post('/assistant/chat', data);
 export const assistantSuggest = (q) => API.get('/assistant/suggest', { params: { q } });
+export const getRoomStylistConfig = () => API.get('/room-stylist/config');
 export const analyzeRoomPhoto = (formData) =>
   API.post('/room-stylist/analyze', formData, {
     headers: { 'Content-Type': 'multipart/form-data' },

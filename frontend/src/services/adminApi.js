@@ -56,8 +56,12 @@ export const updateOrderStatus = (id, data) => AdminAPI.put(`/orders/admin/${id}
 export const getAllUsers = () => AdminAPI.get('/auth/admin/users');
 export const updateUserStatus = (id, data) => AdminAPI.patch(`/auth/admin/users/${id}`, data);
 
-// ── Admin Analytics, SEO & Email Campaigns ────────────────
+// ── Admin Analytics, SEO, Room Stylist & Email Campaigns ──
 export const getAnalytics = () => AdminAPI.get('/analytics');
 export const assistantSeo = (data) => AdminAPI.post('/assistant/seo', data);
 export const getMarketingAudience = () => AdminAPI.get('/marketing/subscribers');
 export const sendMarketingCampaign = (data) => AdminAPI.post('/marketing/send-campaign', data);
+export const getEmailStatus = () => AdminAPI.get('/marketing/email-status');
+export const sendTestEmail = (data) => AdminAPI.post('/marketing/test-email', data);
+export const getAdminRoomStylistConfig = () => AdminAPI.get('/room-stylist/admin/config');
+export const updateAdminRoomStylistConfig = (data) => AdminAPI.put('/room-stylist/admin/config', data);

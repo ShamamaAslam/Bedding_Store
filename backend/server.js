@@ -20,6 +20,7 @@ const roomStylistRoutes = require('./Routes/RoomStylistRoutes');
 const { syncEnvAdmin } = require('./Controllers/adminAuthController');
 
 const app = express();
+app.set('trust proxy', 1);
 const uploadsDir = path.join(__dirname, 'uploads');
 let allowedOrigins = (process.env.FRONTEND_URL || 'http://localhost:3000')
   .split(',')
