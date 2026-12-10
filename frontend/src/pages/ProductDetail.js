@@ -1,9 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Helmet } from 'react-helmet-async';
-import { getProduct, getProducts, addToWishlist, removeFromWishlist, assistantSeo, updateProduct, createProductReview } from '../services/api';
+import { getProduct, getProducts, addToWishlist, removeFromWishlist, createProductReview } from '../services/api';
+import { assistantSeo, updateProduct } from '../services/adminApi';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
+import { useAdminAuth } from '../context/AdminAuthContext';
 import { getProductImage, getProductImages, getProductImageEntries, getProductImagesByColor } from '../utils/productImage';
 import { trackViewedProduct, getRecentlyViewedProducts, trackProductClick, trackWishlistEvent } from '../utils/behaviorTracker';
 import { getEffectivePrice, getOriginalPrice, getSaleLabel } from '../utils/pricing';
@@ -15,6 +17,7 @@ const ProductDetail = () => {
   const navigate = useNavigate();
   const { addToCart } = useCart();
   const { user } = useAuth();
+  const { admin } = useAdminAuth();
 
   const [product, setProduct] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -120,8 +123,9 @@ const ProductDetail = () => {
   useEffect(() => {
     if (!product?._id) return;
 
-    // Fetch SEO suggestions for admins
+    // Fetch SEO suggestions only for logged-in admins
     const tryFetchSeo = async () => {
+      if (admin?.role !== 'admin') return;
       try {
         setSeoLoading(true);
         const res = await assistantSeo({ productId: product._id });
@@ -172,7 +176,7 @@ const ProductDetail = () => {
     };
 
     loadSuggestions();
-  }, [product?._id, product?.category?._id]);
+  }, [product?._id, product?.category?._id, admin?.role]);
 
   const handleAddToCart = () => {
     addToCart({ ...product, quantity, selectedSize, selectedColor });
@@ -588,8 +592,8 @@ const ProductDetail = () => {
               </div>
             )}
 
-            {/* SEO Suggestions */}
-            {(seoLoading || seoSuggestions) && (
+            {/* SEO Suggestions (Admin only) */}
+            {admin?.role === 'admin' && (seoLoading || seoSuggestions) && (
               <div style={styles.seoPanel}>
                 <h3 style={{ marginTop: 0 }}>SEO Suggestions</h3>
                 {seoLoading && <div style={{ color: '#666' }}>Generating suggestions…</div>}
@@ -600,30 +604,26 @@ const ProductDetail = () => {
                     <div style={{ marginBottom: '8px' }}><strong>Description:</strong> <div style={{ marginTop: '6px' }}>{seoSuggestions.metaDescription}</div></div>
                     <div style={{ marginBottom: '8px' }}><strong>Keywords:</strong> <div style={{ marginTop: '6px' }}>{(seoSuggestions.metaKeywords || []).join(', ')}</div></div>
                     <div style={{ display: 'flex', gap: '8px' }}>
-                      {user?.role === 'admin' ? (
-                        <button style={styles.applySeoBtn} disabled={seoApplying} onClick={async () => {
-                          if (!seoSuggestions) return;
-                          try {
-                            setSeoApplying(true);
-                            const payload = {
-                              metaTitle: seoSuggestions.metaTitle,
-                              metaDescription: seoSuggestions.metaDescription,
-                              metaKeywords: seoSuggestions.metaKeywords
-                            };
-                            const upd = await updateProduct(product._id, payload);
-                            if (upd?.data?.success) {
-                              setProduct((prev) => ({ ...prev, ...payload }));
-                              setSeoSuggestions(null);
-                            }
-                          } catch (err) {
-                            console.error('SEO apply failed', err);
-                          } finally {
-                            setSeoApplying(false);
+                      <button style={styles.applySeoBtn} disabled={seoApplying} onClick={async () => {
+                        if (!seoSuggestions) return;
+                        try {
+                          setSeoApplying(true);
+                          const payload = {
+                            metaTitle: seoSuggestions.metaTitle,
+                            metaDescription: seoSuggestions.metaDescription,
+                            metaKeywords: seoSuggestions.metaKeywords
+                          };
+                          const upd = await updateProduct(product._id, payload);
+                          if (upd?.data?.success) {
+                            setProduct((prev) => ({ ...prev, ...payload }));
+                            setSeoSuggestions(null);
                           }
-                        }}>{seoApplying ? 'Applying…' : 'Apply to product'}</button>
-                      ) : (
-                        <div style={{ color: '#666', fontSize: '14px' }}>Sign in as admin to apply these suggestions.</div>
-                      )}
+                        } catch (err) {
+                          console.error('SEO apply failed', err);
+                        } finally {
+                          setSeoApplying(false);
+                        }
+                      }}>{seoApplying ? 'Applying…' : 'Apply to product'}</button>
                     </div>
                   </div>
                 )}
