@@ -79,6 +79,7 @@ export const getServerCart = () => API.get('/auth/cart');
 export const syncServerCart = (data) => API.put('/auth/cart', data);
 export const getServerRecentlyViewed = () => API.get('/auth/recently-viewed');
 export const pushServerRecentlyViewed = (productId) => API.post('/auth/recently-viewed', { productId });
+export const sendUserHeartbeat = () => API.post('/auth/heartbeat');
 
 // ── Store Config & Coupons ────────────────────────────────
 export const getStoreConfig = () => API.get('/store/config');

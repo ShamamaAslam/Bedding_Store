@@ -206,8 +206,8 @@ const loginUser = async (req, res) => {
       return res.status(401).json({ success: false, message: 'Invalid email or password' });
     }
 
-    if (user.isActive === false) {
-      return res.status(403).json({ success: false, message: 'Your account has been deactivated. Please contact support.' });
+    if (user.isBlocked || user.isActive === false) {
+      return res.status(403).json({ success: false, message: 'Your account has been blocked by the administrator.' });
     }
 
     const isMatch = await user.comparePassword(password);
@@ -526,6 +526,15 @@ const pushServerRecentlyViewed = async (req, res) => {
   }
 };
 
+const heartbeatUser = async (req, res) => {
+  try {
+    await User.updateOne({ _id: req.user.id }, { $set: { lastSeen: new Date() } });
+    res.json({ success: true, lastSeen: new Date() });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Server error' });
+  }
+};
+
 // ── Admin: User Management ────────────────────────────────────────────────────
 
 const getAllUsers = async (req, res) => {
@@ -539,15 +548,31 @@ const getAllUsers = async (req, res) => {
 
 const updateUserStatus = async (req, res) => {
   try {
-    const { isActive, isVerified, marketingOptIn } = req.body;
+    const { isBlocked, isActive, isVerified, marketingOptIn } = req.body;
     const updateData = {};
-    if (typeof isActive === 'boolean') updateData.isActive = isActive;
+    if (typeof isBlocked === 'boolean') {
+      updateData.isBlocked = isBlocked;
+      updateData.isActive = !isBlocked;
+    } else if (typeof isActive === 'boolean') {
+      updateData.isActive = isActive;
+      updateData.isBlocked = !isActive;
+    }
     if (typeof isVerified === 'boolean') updateData.isVerified = isVerified;
     if (typeof marketingOptIn === 'boolean') updateData.marketingOptIn = marketingOptIn;
 
     const user = await User.findByIdAndUpdate(req.params.id, updateData, { new: true }).select('-password');
     if (!user) return res.status(404).json({ success: false, message: 'User not found' });
     res.json({ success: true, message: 'User updated', user });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Server error', error: error.message });
+  }
+};
+
+const deleteUserByAdmin = async (req, res) => {
+  try {
+    const deleted = await User.findByIdAndDelete(req.params.id);
+    if (!deleted) return res.status(404).json({ success: false, message: 'User not found' });
+    res.json({ success: true, message: `User ${deleted.email} deleted permanently.` });
   } catch (error) {
     res.status(500).json({ success: false, message: 'Server error', error: error.message });
   }
@@ -570,7 +595,9 @@ module.exports = {
   syncServerCart,
   getServerRecentlyViewed,
   pushServerRecentlyViewed,
+  heartbeatUser,
   getAllUsers,
   updateUserRole: updateUserStatus,
-  updateUserStatus
+  updateUserStatus,
+  deleteUserByAdmin
 };

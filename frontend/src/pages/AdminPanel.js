@@ -8,7 +8,7 @@ import {
   getProducts, createProduct, updateProduct, deleteProduct,
   getCategories, createCategory, updateCategory, deleteCategory,
   getAllOrders, updateOrderStatus,
-  getAllUsers, updateUserStatus,
+  getAllUsers, updateUserStatus, deleteUserByAdmin,
   changeAdminPassword,
   assistantSeo,
   getAnalytics,
@@ -172,6 +172,7 @@ const AdminPanel = () => {
   const [categories, setCategories] = useState([]);
   const [orders, setOrders] = useState([]);
   const [users, setUsers] = useState([]);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [loading, setLoading] = useState(false);
 
   const [showProductForm, setShowProductForm] = useState(false);
@@ -332,6 +333,22 @@ const AdminPanel = () => {
     if (tab === 'campaigns') loadAudience();
     if (tab === 'room_stylist') loadRoomConfig();
     if (tab === 'storage') loadStorageAndCoupons();
+  }, [tab]);
+
+  // Live 5-second heartbeat monitor on Customers tab
+  useEffect(() => {
+    if (tab !== 'users') return;
+    const refreshId = window.setInterval(() => {
+      loadUsers().catch(() => {});
+      setNowMs(Date.now());
+    }, 3500);
+    const tickId = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1500);
+    return () => {
+      window.clearInterval(refreshId);
+      window.clearInterval(tickId);
+    };
   }, [tab]);
 
   const loadStorageAndCoupons = async () => {
@@ -901,13 +918,24 @@ const AdminPanel = () => {
     }
   };
 
-  const handleToggleActive = async (userId, isActive) => {
+  const handleToggleBlock = async (userId, isCurrentlyBlocked) => {
     try {
-      await updateUserStatus(userId, { isActive: !isActive });
-      flash(`✅ User ${!isActive ? 'activated' : 'deactivated'}`);
+      await updateUserStatus(userId, { isBlocked: !isCurrentlyBlocked });
+      flash(`✅ User ${!isCurrentlyBlocked ? 'blocked' : 'unblocked'}`);
       loadUsers();
     } catch (err) {
-      flash('❌ Failed to update user', 'error');
+      flash('❌ Failed to update user block status', 'error');
+    }
+  };
+
+  const handleDeleteUser = async (targetUser) => {
+    if (!window.confirm(`Permanently delete customer "${targetUser.name}" (${targetUser.email})? This cannot be undone.`)) return;
+    try {
+      await deleteUserByAdmin(targetUser._id);
+      flash(`🗑️ Deleted ${targetUser.email}`);
+      loadUsers();
+    } catch (err) {
+      flash('❌ ' + getApiErrorText(err), 'error');
     }
   };
 
@@ -2767,10 +2795,28 @@ const AdminPanel = () => {
                 )}
 
                 <button type="submit" style={s.saveBtn} disabled={campaignBusy}>
-                  {campaignBusy ? 'Sending via Brevo...' : '🚀 Send Offer Campaign via Brevo'}
+                  {campaignBusy ? '⏳ Sending Offer Emails...' : '✉️ Send Offer Email via Brevo'}
                 </button>
               </form>
             </div>
+
+            {audienceData?.subscribers?.length > 0 && (
+              <div style={{ ...s.formCard, marginTop: '20px' }}>
+                <h3 style={{ marginTop: 0, color: '#1a1a2e' }}>
+                  Current Opted-In Recipient List ({audienceData.subscribers.length})
+                </h3>
+                <p style={{ margin: '0 0 12px', fontSize: '12.5px', color: '#666' }}>
+                  Note: Brevo promotional emails can land in Gmail's <b>Promotions</b> or <b>Spam</b> tab if your sender domain isn't authenticated yet.
+                </p>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', maxHeight: '160px', overflowY: 'auto' }}>
+                  {audienceData.subscribers.map((sub, idx) => (
+                    <span key={`${sub.email}-${idx}`} style={{ padding: '5px 10px', borderRadius: '999px', backgroundColor: '#f3f6f8', border: '1px solid #e1e6ea', fontSize: '12px', color: '#333' }}>
+                      {sub.email}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
           </>
         )}
 
@@ -2892,50 +2938,89 @@ const AdminPanel = () => {
         {/* ── USERS TAB ── */}
         {tab === 'users' && (
           <>
-            <h2 style={s.heading}>Registered Customers ({users.length})</h2>
+            <div style={s.header}>
+              <div>
+                <h2 style={s.heading}>Registered Customers ({users.length})</h2>
+                <div style={{ fontSize: '12.5px', color: '#666', marginTop: '4px' }}>
+                  Live indicator updates automatically — users with a heartbeat within the last 5 seconds show as <b>Active</b>.
+                </div>
+              </div>
+              <button type="button" style={s.editBtn} onClick={() => { loadUsers(); setNowMs(Date.now()); }}>
+                🔄 Refresh Now
+              </button>
+            </div>
             <div style={s.tableWrap}>
               <table style={s.table}>
                 <thead>
                   <tr style={s.thead}>
-                    {['Name', 'Email', 'Phone', 'Email Verified', 'Offers Opt-In', 'Joined', 'Status', 'Actions'].map(h => (
+                    {['Name', 'Email', 'Phone', 'Live Status (5s)', 'Account', 'Email Verified', 'Offers Opt-In', 'Joined', 'Actions'].map(h => (
                       <th key={h} style={s.th}>{h}</th>
                     ))}
                   </tr>
                 </thead>
                 <tbody>
-                  {users.map((u, i) => (
-                    <tr key={u._id} style={{ backgroundColor: i % 2 === 0 ? 'white' : '#fafafa', opacity: u.isActive === false ? 0.5 : 1 }}>
-                      <td style={s.td}><b>{u.name}</b></td>
-                      <td style={s.td}>{u.email}</td>
-                      <td style={s.td}>{u.phone || '—'}</td>
-                      <td style={s.td}>
-                        <span style={{ backgroundColor: u.isVerified ? '#d4edda' : '#fff3cd', color: u.isVerified ? '#155724' : '#856404', padding: '3px 10px', borderRadius: '12px', fontSize: '12px', fontWeight: 'bold' }}>
-                          {u.isVerified ? 'Verified' : 'Unverified'}
-                        </span>
-                      </td>
-                      <td style={s.td}>{u.marketingOptIn !== false ? 'Yes' : 'No'}</td>
-                      <td style={s.td}>{new Date(u.createdAt).toLocaleDateString()}</td>
-                      <td style={s.td}>
-                        <span style={{ color: u.isActive === false ? '#e74c3c' : '#2ecc71', fontWeight: 'bold', fontSize: '13px' }}>
-                          {u.isActive === false ? 'Inactive' : 'Active'}
-                        </span>
-                      </td>
-                      <td style={s.td}>
-                        <button
-                          style={{ ...s.editBtn, marginRight: '6px' }}
-                          onClick={() => handleToggleVerified(u._id, Boolean(u.isVerified))}
-                        >
-                          {u.isVerified ? 'Unverify' : '✓ Verify'}
-                        </button>
-                        <button
-                          style={u.isActive === false ? s.editBtn : s.delBtn}
-                          onClick={() => handleToggleActive(u._id, u.isActive)}
-                        >
-                          {u.isActive === false ? '✓ Activate' : '✗ Block'}
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                  {users.map((u, i) => {
+                    const isBlocked = Boolean(u.isBlocked || u.isActive === false);
+                    const lastSeenMs = u.lastSeen ? new Date(u.lastSeen).getTime() : 0;
+                    const isLiveOnline = !isBlocked && lastSeenMs > 0 && (nowMs - lastSeenMs <= 5000);
+
+                    return (
+                      <tr key={u._id} style={{ backgroundColor: i % 2 === 0 ? 'white' : '#fafafa', opacity: isBlocked ? 0.65 : 1 }}>
+                        <td style={s.td}><b>{u.name}</b></td>
+                        <td style={s.td}>{u.email}</td>
+                        <td style={s.td}>{u.phone || '—'}</td>
+                        <td style={s.td}>
+                          <span style={{
+                            display: 'inline-flex', alignItems: 'center', gap: '6px',
+                            padding: '4px 10px', borderRadius: '999px', fontSize: '12px', fontWeight: 'bold',
+                            backgroundColor: isLiveOnline ? '#e6f7ee' : '#f1f3f5',
+                            color: isLiveOnline ? '#0d6e42' : '#6c757d'
+                          }}>
+                            <span>{isLiveOnline ? '🟢' : '⚫'}</span>
+                            <span>{isLiveOnline ? 'Active (Live)' : 'Offline'}</span>
+                          </span>
+                        </td>
+                        <td style={s.td}>
+                          <span style={{
+                            padding: '3px 10px', borderRadius: '12px', fontSize: '12px', fontWeight: 'bold',
+                            backgroundColor: isBlocked ? '#f8d7da' : '#e8f5e9',
+                            color: isBlocked ? '#721c24' : '#1b5e20'
+                          }}>
+                            {isBlocked ? 'Blocked' : 'Allowed'}
+                          </span>
+                        </td>
+                        <td style={s.td}>
+                          <span style={{ backgroundColor: u.isVerified ? '#d4edda' : '#fff3cd', color: u.isVerified ? '#155724' : '#856404', padding: '3px 10px', borderRadius: '12px', fontSize: '12px', fontWeight: 'bold' }}>
+                            {u.isVerified ? 'Verified' : 'Unverified'}
+                          </span>
+                        </td>
+                        <td style={s.td}>{u.marketingOptIn !== false ? 'Yes' : 'No'}</td>
+                        <td style={s.td}>{new Date(u.createdAt).toLocaleDateString()}</td>
+                        <td style={s.td}>
+                          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                            <button
+                              style={s.editBtn}
+                              onClick={() => handleToggleVerified(u._id, Boolean(u.isVerified))}
+                            >
+                              {u.isVerified ? 'Unverify' : '✓ Verify'}
+                            </button>
+                            <button
+                              style={isBlocked ? s.editBtn : s.delBtn}
+                              onClick={() => handleToggleBlock(u._id, isBlocked)}
+                            >
+                              {isBlocked ? '✓ Unblock' : '🚫 Block'}
+                            </button>
+                            <button
+                              style={{ ...s.delBtn, backgroundColor: '#c0392b', color: '#fff' }}
+                              onClick={() => handleDeleteUser(u)}
+                            >
+                              🗑️ Delete
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -3062,6 +3147,10 @@ const s = {
   bulkClearSelectedBtn: { backgroundColor: '#fff3cd', color: '#856404', border: '1px solid #f0db93', padding: '10px 14px', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold', fontSize: '12px' },
   bulkClearAllBtn: { backgroundColor: '#f8d7da', color: '#721c24', border: '1px solid #eab7be', padding: '10px 14px', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold', fontSize: '12px' },
   form: { backgroundColor: 'white', padding: '24px', borderRadius: '12px', marginBottom: '24px', boxShadow: '0 2px 8px rgba(0,0,0,0.06)' },
+  formCard: { backgroundColor: 'white', padding: '24px', borderRadius: '12px', marginBottom: '20px', boxShadow: '0 2px 8px rgba(0,0,0,0.06)', border: '1px solid #ececec' },
+  grid2: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px', marginBottom: '16px' },
+  grid3: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '16px', marginBottom: '16px' },
+  saveBtn: { background: 'linear-gradient(135deg, #0e7a6d, #115e54)', color: '#ffffff', border: 'none', padding: '12px 24px', borderRadius: '10px', cursor: 'pointer', fontWeight: 700, fontSize: '14px', boxShadow: '0 8px 20px rgba(14, 122, 109, 0.25)', display: 'inline-flex', alignItems: 'center', gap: '8px' },
   formTitle: { fontSize: '18px', color: '#1a1a2e', marginTop: 0, marginBottom: '16px' },
   topSubmitRow: { display: 'flex', justifyContent: 'flex-end', marginBottom: '12px' },
   topSubmitBtn: { backgroundColor: '#1a1a2e', color: 'white', border: 'none', padding: '10px 20px', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold', fontSize: '13px' },

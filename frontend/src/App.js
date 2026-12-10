@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { BrowserRouter as Router, Routes, Route, useLocation } from 'react-router-dom';
 import { HelmetProvider } from 'react-helmet-async';
-import { AuthProvider } from './context/AuthContext';
+import { AuthProvider, useAuth } from './context/AuthContext';
 import { AdminAuthProvider } from './context/AdminAuthContext';
 import { CartProvider } from './context/CartContext';
 
@@ -36,11 +36,12 @@ import AdminRoute from './components/AdminRoute';
 import ProtectedRoute from './components/ProtectedRoute';
 import { storeMarketingSource } from './utils/attribution';
 import { hydrateRecentlyViewedFromServer, trackSessionSource } from './utils/behaviorTracker';
-import { getStoreConfig } from './services/api';
+import { getStoreConfig, sendUserHeartbeat } from './services/api';
 import { hydrateStoreSaleFromServer } from './utils/pricing';
 
 function AppContent() {
   const location = useLocation();
+  const { user } = useAuth();
   const isAdminArea = location.pathname.startsWith('/admin');
   const publicUrl = process.env.PUBLIC_URL || '';
   const [, setSaleSyncTick] = useState(0);
@@ -86,6 +87,28 @@ function AppContent() {
     window.addEventListener('wf_store_sale_updated', onSaleUpdated);
     return () => window.removeEventListener('wf_store_sale_updated', onSaleUpdated);
   }, [isAdminArea]);
+
+  // 5-second live presence heartbeat for logged-in storefront users
+  useEffect(() => {
+    if (isAdminArea || !user?.token) return;
+
+    const ping = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      sendUserHeartbeat().catch(() => {});
+    };
+
+    ping();
+    const intervalId = window.setInterval(ping, 3000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') ping();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [isAdminArea, user?.token]);
 
   return (
     <>

@@ -55,6 +55,7 @@ export const updateOrderStatus = (id, data) => AdminAPI.put(`/orders/admin/${id}
 
 export const getAllUsers = () => AdminAPI.get('/auth/admin/users');
 export const updateUserStatus = (id, data) => AdminAPI.patch(`/auth/admin/users/${id}`, data);
+export const deleteUserByAdmin = (id) => AdminAPI.delete(`/auth/admin/users/${id}`);
 
 // ── Admin Analytics, SEO, Room Stylist & Email Campaigns ──
 export const getAnalytics = () => AdminAPI.get('/analytics');

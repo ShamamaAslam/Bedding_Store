@@ -17,8 +17,10 @@ const {
   syncServerCart,
   getServerRecentlyViewed,
   pushServerRecentlyViewed,
+  heartbeatUser,
   getAllUsers,
-  updateUserStatus
+  updateUserStatus,
+  deleteUserByAdmin
 } = require('../Controllers/authController');
 const { protect } = require('../Middleware/authMiddleware');
 const { adminProtect } = require('../Middleware/AdminMiddleware');
@@ -52,9 +54,11 @@ router.get('/cart', protect, getServerCart);
 router.put('/cart', protect, syncServerCart);
 router.get('/recently-viewed', protect, getServerRecentlyViewed);
 router.post('/recently-viewed', protect, pushServerRecentlyViewed);
+router.post('/heartbeat', protect, heartbeatUser);
 
 // ── Admin (isolated admin portal only) ────────────────────
 router.get('/admin/users', adminProtect, getAllUsers);
 router.patch('/admin/users/:id', adminProtect, updateUserStatus);
+router.delete('/admin/users/:id', adminProtect, deleteUserByAdmin);
 
 module.exports = router;

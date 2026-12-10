@@ -69,6 +69,8 @@ const userSchema = new mongoose.Schema({
   // ─────────────────────────────────────────────────────────
 
   isActive: { type: Boolean, default: true },
+  isBlocked: { type: Boolean, default: false },
+  lastSeen: { type: Date, default: null },
   lastLogin: { type: Date },
   createdAt: { type: Date, default: Date.now },
   resetPasswordToken: String,

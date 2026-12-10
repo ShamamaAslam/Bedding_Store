@@ -188,6 +188,7 @@ const sendOfferCampaign = async (req, res) => {
       : `${frontendUrl}${String(ctaPath || '/products').startsWith('/') ? '' : '/'}${ctaPath || 'products'}`;
 
     let sent = 0;
+    const deliveredEmails = [];
     const failed = [];
 
     for (const recipient of recipients) {
@@ -210,6 +211,7 @@ const sendOfferCampaign = async (req, res) => {
           html
         });
         sent += 1;
+        deliveredEmails.push(recipient.email);
       } catch (err) {
         failed.push({ email: recipient.email, error: err.message });
       }
@@ -218,9 +220,10 @@ const sendOfferCampaign = async (req, res) => {
     res.json({
       success: sent > 0,
       message: sent > 0
-        ? `Campaign sent: ${sent} delivered${failed.length ? `, ${failed.length} failed (${failed[0]?.error || ''})` : ''}.`
+        ? `Campaign sent: ${sent} delivered (${deliveredEmails.join(', ')})${failed.length ? `, ${failed.length} failed (${failed[0]?.error || ''})` : ''}.`
         : `Campaign failed to send (${failed[0]?.error || 'Check Brevo configuration in Diagnostics above'}).`,
       sent,
+      deliveredEmails,
       failedCount: failed.length,
       failed: failed.slice(0, 10)
     });
