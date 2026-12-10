@@ -1,4 +1,5 @@
 const Product = require('../Models/Products');
+const Coupon = require('../Models/Coupon');
 const sendEmail = require('./sendEmail');
 
 const VALID_COUPONS = {
@@ -40,7 +41,13 @@ const calculateSecureOrderTotal = async ({ items, couponCode, discountPercent })
   let finalDiscountPercent = 0;
   if (couponCode) {
     const uppercaseCode = couponCode.toUpperCase().trim();
-    if (VALID_COUPONS[uppercaseCode] !== undefined) {
+    const dbCoupon = await Coupon.findOne({ code: uppercaseCode, isActive: true }).lean();
+    if (dbCoupon) {
+      if (dbCoupon.expiresAt && Date.now() > new Date(dbCoupon.expiresAt).getTime()) {
+        throw new Error(`Discount coupon code has expired: ${couponCode}`);
+      }
+      finalDiscountPercent = dbCoupon.discountPercent;
+    } else if (VALID_COUPONS[uppercaseCode] !== undefined) {
       finalDiscountPercent = VALID_COUPONS[uppercaseCode];
     } else {
       throw new Error(`Invalid discount coupon code: ${couponCode}`);

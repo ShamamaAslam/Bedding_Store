@@ -35,12 +35,15 @@ import ChatAssistant from './components/ChatAssistant';
 import AdminRoute from './components/AdminRoute';
 import ProtectedRoute from './components/ProtectedRoute';
 import { storeMarketingSource } from './utils/attribution';
-import { trackSessionSource } from './utils/behaviorTracker';
+import { hydrateRecentlyViewedFromServer, trackSessionSource } from './utils/behaviorTracker';
+import { getStoreConfig } from './services/api';
+import { hydrateStoreSaleFromServer } from './utils/pricing';
 
 function AppContent() {
   const location = useLocation();
   const isAdminArea = location.pathname.startsWith('/admin');
   const publicUrl = process.env.PUBLIC_URL || '';
+  const [, setSaleSyncTick] = useState(0);
   const [showIntro, setShowIntro] = useState(() => {
     try {
       return !window.location.pathname.startsWith('/admin') && sessionStorage.getItem('wf_intro_seen') !== '1';
@@ -68,6 +71,20 @@ function AppContent() {
     if (isAdminArea) return;
     const source = storeMarketingSource();
     trackSessionSource(source);
+
+    getStoreConfig()
+      .then((res) => {
+        if (res.data?.config) {
+          hydrateStoreSaleFromServer(res.data.config);
+        }
+      })
+      .catch(() => {});
+
+    hydrateRecentlyViewedFromServer().catch(() => {});
+
+    const onSaleUpdated = () => setSaleSyncTick((t) => t + 1);
+    window.addEventListener('wf_store_sale_updated', onSaleUpdated);
+    return () => window.removeEventListener('wf_store_sale_updated', onSaleUpdated);
   }, [isAdminArea]);
 
   return (

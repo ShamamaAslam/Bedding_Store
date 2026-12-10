@@ -53,6 +53,21 @@ const userSchema = new mongoose.Schema({
   wishlist: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Products' }],
   // ─────────────────────────────────────────────────────────
 
+  // ── Server-Synced Cart, Coupon & Recently Viewed ─────────
+  cart: [{
+    product: { type: mongoose.Schema.Types.ObjectId, ref: 'Products', required: true },
+    quantity: { type: Number, default: 1, min: 1 },
+    selectedSize: { type: String, default: '' },
+    selectedColor: { type: String, default: '' }
+  }],
+  cartUpdatedAt: { type: Date },
+  appliedCoupon: {
+    code: { type: String, default: '' },
+    discountPercent: { type: Number, default: 0 }
+  },
+  recentlyViewed: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Products' }],
+  // ─────────────────────────────────────────────────────────
+
   isActive: { type: Boolean, default: true },
   lastLogin: { type: Date },
   createdAt: { type: Date, default: Date.now },

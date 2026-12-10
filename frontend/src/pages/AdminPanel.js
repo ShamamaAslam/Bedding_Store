@@ -2,7 +2,8 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAdminAuth } from '../context/AdminAuthContext';
 import { getProductImage, makeAbsoluteUrl } from '../utils/productImage';
-import { clearStoreSale, getStoreSalePercent, setStoreSalePercent } from '../utils/pricing';
+import { clearStoreSale, getStoreSalePercent, hydrateStoreSaleFromServer, setStoreSalePercent } from '../utils/pricing';
+import { getStoreConfig } from '../services/api';
 import {
   getProducts, createProduct, updateProduct, deleteProduct,
   getCategories, createCategory, updateCategory, deleteCategory,
@@ -16,7 +17,13 @@ import {
   getEmailStatus,
   sendTestEmail,
   getAdminRoomStylistConfig,
-  updateAdminRoomStylistConfig
+  updateAdminRoomStylistConfig,
+  updateAdminStoreSale,
+  getAdminCoupons,
+  saveAdminCoupon,
+  deleteAdminCoupon,
+  getAdminStorageStats,
+  migrateAdminUploads
 } from '../services/adminApi';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -232,6 +239,13 @@ const AdminPanel = () => {
     recentLogs: []
   });
 
+  // ── Server Storage & Coupons State ───────────────────────
+  const [storageStats, setStorageStats] = useState(null);
+  const [migratingUploads, setMigratingUploads] = useState(false);
+  const [coupons, setCoupons] = useState([]);
+  const [couponForm, setCouponForm] = useState({ code: '', discountPercent: '', description: '' });
+  const [couponSaving, setCouponSaving] = useState(false);
+
   const [newCategory, setNewCategory] = useState({ name: '', description: '', image: '' });
   const [newCategoryImageFile, setNewCategoryImageFile] = useState(null);
   const [quickCategoryName, setQuickCategoryName] = useState('');
@@ -315,7 +329,66 @@ const AdminPanel = () => {
     if (tab === 'analytics') loadAnalytics();
     if (tab === 'campaigns') loadAudience();
     if (tab === 'room_stylist') loadRoomConfig();
+    if (tab === 'storage') loadStorageAndCoupons();
   }, [tab]);
+
+  const loadStorageAndCoupons = async () => {
+    try {
+      const [statsRes, couponsRes] = await Promise.all([
+        getAdminStorageStats().catch(() => null),
+        getAdminCoupons().catch(() => null)
+      ]);
+      if (statsRes?.data?.storage) setStorageStats(statsRes.data.storage);
+      if (couponsRes?.data?.coupons) setCoupons(couponsRes.data.coupons);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleMigrateUploads = async () => {
+    setMigratingUploads(true);
+    try {
+      const res = await migrateAdminUploads();
+      flash(`✅ ${res.data?.message || 'Uploads synced to MongoDB!'}`);
+      await loadStorageAndCoupons();
+    } catch (err) {
+      flash('❌ ' + getApiErrorText(err), 'error');
+    } finally {
+      setMigratingUploads(false);
+    }
+  };
+
+  const handleSaveCoupon = async (e) => {
+    e.preventDefault();
+    setCouponSaving(true);
+    try {
+      const res = await saveAdminCoupon({
+        code: couponForm.code.trim().toUpperCase(),
+        discountPercent: Number(couponForm.discountPercent),
+        description: couponForm.description.trim()
+      });
+      if (res.data?.success) {
+        flash(`✅ ${res.data.message}`);
+        setCouponForm({ code: '', discountPercent: '', description: '' });
+        await loadStorageAndCoupons();
+      }
+    } catch (err) {
+      flash('❌ ' + getApiErrorText(err), 'error');
+    } finally {
+      setCouponSaving(false);
+    }
+  };
+
+  const handleDeleteCoupon = async (id) => {
+    if (!window.confirm('Delete this coupon?')) return;
+    try {
+      await deleteAdminCoupon(id);
+      flash('🗑️ Coupon deleted');
+      await loadStorageAndCoupons();
+    } catch (err) {
+      flash('❌ ' + getApiErrorText(err), 'error');
+    }
+  };
 
   const loadRoomConfig = async () => {
     try {
@@ -442,9 +515,22 @@ const AdminPanel = () => {
   };
 
   useEffect(() => {
+    getStoreConfig()
+      .then((res) => {
+        if (res.data?.config) {
+          const pct = hydrateStoreSaleFromServer(res.data.config);
+          setStoreSalePercentState(pct);
+        }
+      })
+      .catch(() => {});
+
     const syncSale = () => setStoreSalePercentState(getStoreSalePercent());
     window.addEventListener('storage', syncSale);
-    return () => window.removeEventListener('storage', syncSale);
+    window.addEventListener('wf_store_sale_updated', syncSale);
+    return () => {
+      window.removeEventListener('storage', syncSale);
+      window.removeEventListener('wf_store_sale_updated', syncSale);
+    };
   }, []);
 
   useEffect(() => {
@@ -894,11 +980,19 @@ const AdminPanel = () => {
       if (isApply && isAll) {
         const normalized = setStoreSalePercent(percent, expiresAt);
         setStoreSalePercentState(normalized);
+        await updateAdminStoreSale({
+          storeSalePercent: normalized,
+          storeSaleExpiresAt: expiresAt ? expiresAt.toISOString() : null
+        });
       }
 
       if (!isApply && isAll) {
         clearStoreSale();
         setStoreSalePercentState(0);
+        await updateAdminStoreSale({
+          storeSalePercent: 0,
+          storeSaleExpiresAt: null
+        });
       }
 
       for (const product of targets) {
@@ -1009,6 +1103,7 @@ const AdminPanel = () => {
           { id: 'users', label: '👥 Customers' },
           { id: 'room_stylist', label: '🎨 AI Room Stylist' },
           { id: 'campaigns', label: '📧 Offer Emails (Brevo)' },
+          { id: 'storage', label: '🗄️ Storage & Coupons' },
           { id: 'analytics', label: '📊 Analytics' },
         ].map(t => (
           <button
@@ -2638,6 +2733,121 @@ const AdminPanel = () => {
                   {campaignBusy ? 'Sending via Brevo...' : '🚀 Send Offer Campaign via Brevo'}
                 </button>
               </form>
+            </div>
+          </>
+        )}
+
+        {/* ── SERVER STORAGE & COUPONS TAB ── */}
+        {tab === 'storage' && (
+          <>
+            <h2 style={s.heading}>🗄️ Server Image Storage & Coupons (MongoDB)</h2>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px', marginBottom: '22px' }}>
+              <div style={{ backgroundColor: '#fff', border: '1px solid #eee', borderRadius: '12px', padding: '16px' }}>
+                <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#666', textTransform: 'uppercase' }}>Images in MongoDB</div>
+                <div style={{ fontSize: '26px', fontWeight: 'bold', color: '#0e7a6d', marginTop: '6px' }}>
+                  {storageStats?.dbImagesCount ?? '...'}
+                </div>
+                <div style={{ fontSize: '12px', color: '#777', marginTop: '4px' }}>
+                  {storageStats ? `${storageStats.dbImagesSizeMb} MB stored persistently` : 'Loading...'}
+                </div>
+              </div>
+              <div style={{ backgroundColor: '#fff', border: '1px solid #eee', borderRadius: '12px', padding: '16px' }}>
+                <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#666', textTransform: 'uppercase' }}>Repo / Disk Uploads</div>
+                <div style={{ fontSize: '26px', fontWeight: 'bold', color: '#1a1a2e', marginTop: '6px' }}>
+                  {storageStats?.diskFilesCount ?? '...'}
+                </div>
+                <div style={{ fontSize: '12px', color: '#777', marginTop: '4px' }}>Auto-synced on startup</div>
+              </div>
+              <div style={{ backgroundColor: '#fff', border: '1px solid #eee', borderRadius: '12px', padding: '16px' }}>
+                <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#666', textTransform: 'uppercase' }}>Cloudinary CDN</div>
+                <div style={{ fontSize: '22px', fontWeight: 'bold', color: storageStats?.cloudinaryEnabled ? '#0e7a6d' : '#b86224', marginTop: '6px' }}>
+                  {storageStats?.cloudinaryEnabled ? 'Connected' : 'MongoDB Active'}
+                </div>
+                <div style={{ fontSize: '12px', color: '#777', marginTop: '4px' }}>
+                  {storageStats?.cloudinaryEnabled ? 'Uploading to Cloudinary' : 'Persisting images in MongoDB'}
+                </div>
+              </div>
+            </div>
+
+            <div style={{ ...s.formCard, marginBottom: '24px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+                <div>
+                  <h3 style={{ margin: '0 0 6px', color: '#1a1a2e' }}>Sync Local Uploads to MongoDB</h3>
+                  <p style={{ margin: 0, fontSize: '13px', color: '#555' }}>
+                    Ensures all images in `backend/uploads/` are stored inside MongoDB so nothing is ever lost on Render restarts.
+                  </p>
+                </div>
+                <button type="button" style={s.saveBtn} onClick={handleMigrateUploads} disabled={migratingUploads}>
+                  {migratingUploads ? 'Syncing to MongoDB...' : '☁️ Sync All Images to MongoDB'}
+                </button>
+              </div>
+            </div>
+
+            <div style={s.formCard}>
+              <h3 style={{ marginTop: 0, color: '#1a1a2e' }}>🎟️ Store Coupon Codes (MongoDB)</h3>
+              <form onSubmit={handleSaveCoupon} style={{ marginBottom: '18px' }}>
+                <div style={s.grid3}>
+                  <div>
+                    <label style={s.label}>Coupon Code *</label>
+                    <input
+                      style={s.input}
+                      placeholder="e.g. EID25"
+                      value={couponForm.code}
+                      onChange={(e) => setCouponForm({ ...couponForm, code: e.target.value.toUpperCase() })}
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label style={s.label}>Discount % (1–90) *</label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="90"
+                      style={s.input}
+                      placeholder="15"
+                      value={couponForm.discountPercent}
+                      onChange={(e) => setCouponForm({ ...couponForm, discountPercent: e.target.value })}
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label style={s.label}>Description</label>
+                    <input
+                      style={s.input}
+                      placeholder="Weekend Bedding Offer"
+                      value={couponForm.description}
+                      onChange={(e) => setCouponForm({ ...couponForm, description: e.target.value })}
+                    />
+                  </div>
+                </div>
+                <button type="submit" style={s.saveBtn} disabled={couponSaving}>
+                  {couponSaving ? 'Saving...' : '+ Save Coupon Code'}
+                </button>
+              </form>
+
+              <div style={s.tableWrap}>
+                <table style={s.table}>
+                  <thead>
+                    <tr style={s.thead}>
+                      {['Code', 'Discount %', 'Description', 'Status', 'Action'].map(h => <th key={h} style={s.th}>{h}</th>)}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {coupons.map((c, idx) => (
+                      <tr key={c._id} style={{ backgroundColor: idx % 2 === 0 ? '#fff' : '#fafafa' }}>
+                        <td style={s.td}><b>{c.code}</b></td>
+                        <td style={s.td}>{c.discountPercent}%</td>
+                        <td style={s.td}>{c.description || '—'}</td>
+                        <td style={s.td}>{c.isActive ? 'Active' : 'Inactive'}</td>
+                        <td style={s.td}>
+                          <button type="button" style={s.delBtn} onClick={() => handleDeleteCoupon(c._id)}>Delete</button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </>
         )}

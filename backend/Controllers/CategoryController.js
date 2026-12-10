@@ -1,9 +1,12 @@
 const Category = require('../Models/Categories');
+const { persistUploadedFile } = require('../Utils/imageStorage');
 
 const normalizeText = (value) => (typeof value === 'string' ? value.trim() : '');
 
-const getUploadedImagePath = (req) => {
-  if (req?.file?.filename) return `/uploads/${req.file.filename}`;
+const getUploadedImagePath = async (req) => {
+  if (req?.file) {
+    return await persistUploadedFile(req.file, 'wf-bedding-categories');
+  }
   return '';
 };
 
@@ -19,7 +22,7 @@ const getCategories = async (req, res) => {
 
 const createCategory = async (req, res) => {
   try {
-    const uploadedImage = getUploadedImagePath(req);
+    const uploadedImage = await getUploadedImagePath(req);
     const imageFromBody = normalizeText(req.body?.image);
 
     const category = await Category.create({
@@ -41,7 +44,7 @@ const updateCategory = async (req, res) => {
     if (typeof req.body.description === 'string') updates.description = normalizeText(req.body.description);
     if (typeof req.body.image === 'string') updates.image = normalizeText(req.body.image);
 
-    const uploadedImage = getUploadedImagePath(req);
+    const uploadedImage = await getUploadedImagePath(req);
     if (uploadedImage) updates.image = uploadedImage;
 
     const category = await Category.findByIdAndUpdate(

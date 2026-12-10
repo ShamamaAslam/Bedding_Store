@@ -74,6 +74,16 @@ export const resetPassword = (token, data) => API.put(`/auth/resetpassword/${tok
 export const updatePassword = (data) => API.put('/auth/updatepassword', data);
 export const updateMarketingPreference = (data) => API.put('/auth/marketing-preference', data);
 
+// ── Server-Synced Cart & Recently Viewed ──────────────────
+export const getServerCart = () => API.get('/auth/cart');
+export const syncServerCart = (data) => API.put('/auth/cart', data);
+export const getServerRecentlyViewed = () => API.get('/auth/recently-viewed');
+export const pushServerRecentlyViewed = (productId) => API.post('/auth/recently-viewed', { productId });
+
+// ── Store Config & Coupons ────────────────────────────────
+export const getStoreConfig = () => API.get('/store/config');
+export const validateCoupon = (code) => API.post('/store/validate-coupon', { code });
+
 // ── Wishlist ──────────────────────────────────────────────
 export const getWishlist = () => API.get('/auth/wishlist');
 export const addToWishlist = (productId) => API.post(`/auth/wishlist/${productId}`);

@@ -45,6 +45,38 @@ const pushUnique = (productId) => {
   const current = read();
   const next = [productId, ...current.filter((id) => id !== productId)];
   persist(next);
+
+  const token = getAuthToken();
+  if (token) {
+    fetch(`${API_BASE}/auth/recently-viewed`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`
+      },
+      body: JSON.stringify({ productId }),
+      keepalive: true
+    }).catch(() => {});
+  }
+};
+
+export const hydrateRecentlyViewedFromServer = async () => {
+  const token = getAuthToken();
+  if (!token) return read();
+  try {
+    const res = await fetch(`${API_BASE}/auth/recently-viewed`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    const data = await res.json();
+    if (data?.success && Array.isArray(data.recentlyViewed)) {
+      const merged = Array.from(new Set([...data.recentlyViewed, ...read()])).slice(0, 15);
+      persist(merged);
+      return merged;
+    }
+  } catch {
+    // ignore
+  }
+  return read();
 };
 
 const getSessionId = () => {

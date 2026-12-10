@@ -1,4 +1,5 @@
 const User = require('../Models/User');
+const Product = require('../Models/Products');
 const Subscriber = require('../Models/Subscriber');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
@@ -393,6 +394,135 @@ const removeFromWishlist = async (req, res) => {
   }
 };
 
+// ── Server-Synced Cart & Recently Viewed ──────────────────────────────────────
+
+const serializeServerCart = (cartEntries = []) =>
+  cartEntries
+    .filter((entry) => entry?.product)
+    .map((entry) => {
+      const p = entry.product.toObject ? entry.product.toObject() : entry.product;
+      return {
+        ...p,
+        quantity: entry.quantity || 1,
+        selectedSize: entry.selectedSize || '',
+        selectedColor: entry.selectedColor || ''
+      };
+    });
+
+const getServerCart = async (req, res) => {
+  try {
+    const user = await User.findById(req.user.id)
+      .select('cart cartUpdatedAt appliedCoupon')
+      .populate({
+        path: 'cart.product',
+        select: 'name slug price discountPrice discountExpires sizePrices images stock category fabricType colors'
+      });
+
+    if (!user) return res.status(404).json({ success: false, message: 'User not found' });
+
+    res.json({
+      success: true,
+      cartItems: serializeServerCart(user.cart),
+      cartUpdatedAt: user.cartUpdatedAt || null,
+      appliedCoupon: user.appliedCoupon?.code ? user.appliedCoupon : null
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Server error', error: error.message });
+  }
+};
+
+const syncServerCart = async (req, res) => {
+  try {
+    const incomingItems = Array.isArray(req.body?.cartItems) ? req.body.cartItems : [];
+    const incomingCoupon = req.body?.appliedCoupon;
+
+    const candidateIds = Array.from(new Set(
+      incomingItems.map((item) => String(item?._id || item?.product || '')).filter((id) => /^[0-9a-fA-F]{24}$/.test(id))
+    ));
+
+    const validProducts = await Product.find({ _id: { $in: candidateIds }, isActive: true }).select('_id').lean();
+    const validIdSet = new Set(validProducts.map((p) => String(p._id)));
+
+    const sanitizedCart = incomingItems
+      .map((item) => {
+        const productId = String(item?._id || item?.product || '');
+        if (!validIdSet.has(productId)) return null;
+        return {
+          product: productId,
+          quantity: Math.max(1, Number(item.quantity || 1)),
+          selectedSize: String(item.selectedSize || ''),
+          selectedColor: String(item.selectedColor || '')
+        };
+      })
+      .filter(Boolean);
+
+    const updateDoc = {
+      cart: sanitizedCart,
+      cartUpdatedAt: new Date()
+    };
+
+    if (incomingCoupon !== undefined) {
+      updateDoc.appliedCoupon = incomingCoupon && incomingCoupon.code
+        ? { code: String(incomingCoupon.code).toUpperCase(), discountPercent: Number(incomingCoupon.discountPercent || 0) }
+        : { code: '', discountPercent: 0 };
+    }
+
+    const user = await User.findByIdAndUpdate(
+      req.user.id,
+      { $set: updateDoc },
+      { new: true }
+    )
+      .select('cart cartUpdatedAt appliedCoupon')
+      .populate({
+        path: 'cart.product',
+        select: 'name slug price discountPrice discountExpires sizePrices images stock category fabricType colors'
+      });
+
+    res.json({
+      success: true,
+      cartItems: serializeServerCart(user?.cart || []),
+      cartUpdatedAt: user?.cartUpdatedAt || null,
+      appliedCoupon: user?.appliedCoupon?.code ? user.appliedCoupon : null
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Server error', error: error.message });
+  }
+};
+
+const getServerRecentlyViewed = async (req, res) => {
+  try {
+    const user = await User.findById(req.user.id).select('recentlyViewed').lean();
+    if (!user) return res.status(404).json({ success: false, message: 'User not found' });
+    res.json({
+      success: true,
+      recentlyViewed: (user.recentlyViewed || []).map((id) => String(id))
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Server error', error: error.message });
+  }
+};
+
+const pushServerRecentlyViewed = async (req, res) => {
+  try {
+    const productId = String(req.body?.productId || '').trim();
+    if (!/^[0-9a-fA-F]{24}$/.test(productId)) {
+      return res.status(400).json({ success: false, message: 'Valid productId required' });
+    }
+
+    const user = await User.findById(req.user.id).select('recentlyViewed');
+    if (!user) return res.status(404).json({ success: false, message: 'User not found' });
+
+    const existing = (user.recentlyViewed || []).map((id) => String(id));
+    const next = [productId, ...existing.filter((id) => id !== productId)].slice(0, 15);
+    user.recentlyViewed = next;
+    await user.save({ validateBeforeSave: false });
+
+    res.json({ success: true, recentlyViewed: next });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Server error', error: error.message });
+  }
+};
+
 // ── Admin: User Management ────────────────────────────────────────────────────
 
 const getAllUsers = async (req, res) => {
@@ -433,6 +563,10 @@ module.exports = {
   getWishlist,
   addToWishlist,
   removeFromWishlist,
+  getServerCart,
+  syncServerCart,
+  getServerRecentlyViewed,
+  pushServerRecentlyViewed,
   getAllUsers,
   updateUserRole: updateUserStatus,
   updateUserStatus

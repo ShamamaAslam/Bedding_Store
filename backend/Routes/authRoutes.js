@@ -13,6 +13,10 @@ const {
   getWishlist,
   addToWishlist,
   removeFromWishlist,
+  getServerCart,
+  syncServerCart,
+  getServerRecentlyViewed,
+  pushServerRecentlyViewed,
   getAllUsers,
   updateUserStatus
 } = require('../Controllers/authController');
@@ -42,6 +46,12 @@ router.put('/marketing-preference', protect, updateMarketingPreference);
 router.get('/wishlist', protect, getWishlist);
 router.post('/wishlist/:productId', protect, addToWishlist);
 router.delete('/wishlist/:productId', protect, removeFromWishlist);
+
+// Server-Synced Cart & Recently Viewed
+router.get('/cart', protect, getServerCart);
+router.put('/cart', protect, syncServerCart);
+router.get('/recently-viewed', protect, getServerRecentlyViewed);
+router.post('/recently-viewed', protect, pushServerRecentlyViewed);
 
 // ── Admin (isolated admin portal only) ────────────────────
 router.get('/admin/users', adminProtect, getAllUsers);
