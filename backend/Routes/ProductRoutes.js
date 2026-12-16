@@ -3,7 +3,7 @@ const multer = require('multer');
 const router = express.Router();
 const { getProducts, getProduct, createProduct, updateProduct, deleteProduct, createProductReview } = require('../Controllers/ProductController');
 const { protect } = require('../Middleware/authMiddleware');
-const { adminMiddleware } = require('../Middleware/AdminMiddleware');  // ← No .default
+const { adminProtect } = require('../Middleware/AdminMiddleware');
 const upload = require('../Middleware/uploadMiddleware');
 
 const uploadProductImages = (req, res, next) => {
@@ -25,19 +25,17 @@ router.get('/', getProducts);
 router.get('/:id', getProduct);
 router.post(
 	'/',
-	protect,
-	adminMiddleware,
+	adminProtect,
 	uploadProductImages,
 	createProduct
 );
 router.put(
 	'/:id',
-	protect,
-	adminMiddleware,
+	adminProtect,
 	uploadProductImages,
 	updateProduct
 );
-router.delete('/:id', protect, adminMiddleware, deleteProduct);
+router.delete('/:id', adminProtect, deleteProduct);
 router.post('/:id/reviews', protect, createProductReview);
 
 module.exports = router;

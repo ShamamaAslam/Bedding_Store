@@ -1,13 +1,16 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { loginUser } from '../services/api';
+import { loginUser, resendVerification } from '../services/api';
 
 const Login = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
+  const [infoMsg, setInfoMsg] = useState('');
+  const [unverifiedEmail, setUnverifiedEmail] = useState('');
+  const [resending, setResending] = useState(false);
   const [loading, setLoading] = useState(false);
   const { login } = useAuth();
   const navigate = useNavigate();
@@ -15,6 +18,8 @@ const Login = () => {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+    setInfoMsg('');
+    setUnverifiedEmail('');
     setLoading(true);
 
     try {
@@ -26,9 +31,29 @@ const Login = () => {
         setError(res.data.message || 'Login failed');
       }
     } catch (err) {
-      setError(err.response?.data?.message || 'Login failed. Please try again.');
+      const errData = err.response?.data;
+      if (errData?.emailNotVerified) {
+        setUnverifiedEmail(errData.email || email);
+      }
+      setError(errData?.message || 'Login failed. Please try again.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    const targetEmail = (unverifiedEmail || email).trim();
+    if (!targetEmail) return;
+    setResending(true);
+    setInfoMsg('');
+    try {
+      const res = await resendVerification({ email: targetEmail });
+      setError('');
+      setInfoMsg(res.data?.message || 'Verification email sent! Please check your inbox.');
+    } catch (err) {
+      setError(err.response?.data?.message || 'Could not resend verification email.');
+    } finally {
+      setResending(false);
     }
   };
 
@@ -38,7 +63,23 @@ const Login = () => {
         <h2 style={styles.title}>Welcome Back</h2>
         <p style={styles.subtitle}>Login to your account</p>
 
-        {error && <div style={styles.error}>{error}</div>}
+        {error && (
+          <div style={styles.error}>
+            <div>{error}</div>
+            {unverifiedEmail && (
+              <button
+                type="button"
+                onClick={handleResendVerification}
+                style={styles.resendBtn}
+                disabled={resending}
+              >
+                {resending ? 'Sending verification link...' : 'Resend Verification Email'}
+              </button>
+            )}
+          </div>
+        )}
+
+        {infoMsg && <div style={styles.successBox}>{infoMsg}</div>}
 
         <form onSubmit={handleSubmit} style={styles.form}>
           <div style={styles.inputGroup}>
@@ -57,7 +98,7 @@ const Login = () => {
           <div style={{ ...styles.inputGroup, position: 'relative' }}>
             <label style={styles.label}>Password</label>
             <input
-              type={showPassword ? "text" : "password"}
+              type={showPassword ? 'text' : 'password'}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               style={{ ...styles.input, paddingRight: '40px' }}
@@ -130,6 +171,26 @@ const styles = {
     border: '1px solid #efc5bf',
     marginBottom: '20px',
     fontSize: '14px'
+  },
+  successBox: {
+    backgroundColor: '#e7f7ef',
+    color: '#0e5a47',
+    padding: '12px',
+    borderRadius: '10px',
+    border: '1px solid #b5e4ce',
+    marginBottom: '20px',
+    fontSize: '14px'
+  },
+  resendBtn: {
+    marginTop: '10px',
+    background: '#0e7a6d',
+    color: '#fff',
+    border: 'none',
+    padding: '8px 14px',
+    borderRadius: '8px',
+    fontSize: '13px',
+    fontWeight: 700,
+    cursor: 'pointer'
   },
   form: {
     display: 'flex',

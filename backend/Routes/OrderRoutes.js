@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { protect } = require('../Middleware/authMiddleware');
-const { adminMiddleware } = require('../Middleware/AdminMiddleware');
+const { adminProtect } = require('../Middleware/AdminMiddleware');
 const {
   createOrder,
   getUserOrders,
@@ -21,7 +21,7 @@ router.get('/:id', protect, getOrderById);
 router.put('/:id/shipping', protect, updateOrderShippingAddress);
 
 // Admin routes
-router.get('/admin/all', protect, adminMiddleware, getAllOrders);
-router.put('/admin/:id/status', protect, adminMiddleware, updateOrderStatus);
+router.get('/admin/all', adminProtect, getAllOrders);
+router.put('/admin/:id/status', adminProtect, updateOrderStatus);
 
 module.exports = router;

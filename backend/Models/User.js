@@ -13,6 +13,7 @@ const userSchema = new mongoose.Schema({
     required: [true, 'Please provide an email'],
     unique: true,
     lowercase: true,
+    trim: true,
     match: [/^\S+@\S+\.\S+$/, 'Please provide a valid email']
   },
   password: {
@@ -23,8 +24,18 @@ const userSchema = new mongoose.Schema({
   },
   role: {
     type: String,
-    enum: ['user', 'admin'],
+    enum: ['user'],
     default: 'user'
+  },
+  isVerified: {
+    type: Boolean,
+    default: false
+  },
+  emailVerificationToken: String,
+  emailVerificationExpire: Date,
+  marketingOptIn: {
+    type: Boolean,
+    default: true
   },
   address: {
     street: String,
@@ -42,7 +53,24 @@ const userSchema = new mongoose.Schema({
   wishlist: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Products' }],
   // ─────────────────────────────────────────────────────────
 
+  // ── Server-Synced Cart, Coupon & Recently Viewed ─────────
+  cart: [{
+    product: { type: mongoose.Schema.Types.ObjectId, ref: 'Products', required: true },
+    quantity: { type: Number, default: 1, min: 1 },
+    selectedSize: { type: String, default: '' },
+    selectedColor: { type: String, default: '' }
+  }],
+  cartUpdatedAt: { type: Date },
+  appliedCoupon: {
+    code: { type: String, default: '' },
+    discountPercent: { type: Number, default: 0 }
+  },
+  recentlyViewed: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Products' }],
+  // ─────────────────────────────────────────────────────────
+
   isActive: { type: Boolean, default: true },
+  isBlocked: { type: Boolean, default: false },
+  lastSeen: { type: Date, default: null },
   lastLogin: { type: Date },
   createdAt: { type: Date, default: Date.now },
   resetPasswordToken: String,
@@ -59,18 +87,29 @@ userSchema.methods.comparePassword = async function (candidatePassword) {
   return await bcrypt.compare(candidatePassword, this.password);
 };
 
+// Generate and hash email verification token (24h expiry)
+userSchema.methods.getEmailVerificationToken = function () {
+  const verifyToken = crypto.randomBytes(24).toString('hex');
+
+  this.emailVerificationToken = crypto
+    .createHash('sha256')
+    .update(verifyToken)
+    .digest('hex');
+
+  this.emailVerificationExpire = Date.now() + 24 * 60 * 60 * 1000;
+
+  return verifyToken;
+};
+
 // Generate and hash password token
 userSchema.methods.getResetPasswordToken = function () {
-  // Generate token
   const resetToken = crypto.randomBytes(20).toString('hex');
 
-  // Hash token and set to resetPasswordToken field
   this.resetPasswordToken = crypto
     .createHash('sha256')
     .update(resetToken)
     .digest('hex');
 
-  // Set expire (10 minutes)
   this.resetPasswordExpire = Date.now() + 10 * 60 * 1000;
 
   return resetToken;

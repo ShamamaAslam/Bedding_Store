@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import axios from 'axios';
+import { resetPassword } from '../services/api';
 
 const ResetPassword = () => {
   const [password, setPassword] = useState('');
@@ -8,6 +8,8 @@ const ResetPassword = () => {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
   const { resettoken } = useParams();
   const navigate = useNavigate();
@@ -25,7 +27,7 @@ const ResetPassword = () => {
     setLoading(true);
 
     try {
-      const { data } = await axios.put(`http://localhost:5000/api/auth/resetpassword/${resettoken}`, { password });
+      const { data } = await resetPassword(resettoken, { password });
       setMessage(data.message || 'Password reset successful!');
       
       // Save the new token
@@ -56,32 +58,48 @@ const ResetPassword = () => {
         {error && <div style={styles.error}>{error}</div>}
 
         <form onSubmit={handleSubmit} style={styles.form}>
-          <div style={styles.inputGroup}>
+          <div style={{ ...styles.inputGroup, position: 'relative' }}>
             <label style={styles.label}>New Password</label>
             <input
-              type="password"
+              type={showPassword ? 'text' : 'password'}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Enter new password (min 6 chars)"
-              style={styles.input}
+              style={{ ...styles.input, paddingRight: '44px' }}
               className="premium-input"
               required
               minLength="6"
             />
+            <button
+              type="button"
+              onClick={() => setShowPassword((prev) => !prev)}
+              aria-label={showPassword ? 'Hide password' : 'Show password'}
+              style={{ position: 'absolute', right: '12px', top: '34px', background: 'none', border: 'none', cursor: 'pointer', fontSize: '17px', color: '#555' }}
+            >
+              {showPassword ? '🙈' : '👁️'}
+            </button>
           </div>
 
-          <div style={styles.inputGroup}>
+          <div style={{ ...styles.inputGroup, position: 'relative' }}>
             <label style={styles.label}>Confirm Password</label>
             <input
-              type="password"
+              type={showConfirmPassword ? 'text' : 'password'}
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
               placeholder="Confirm new password"
-              style={styles.input}
+              style={{ ...styles.input, paddingRight: '44px' }}
               className="premium-input"
               required
               minLength="6"
             />
+            <button
+              type="button"
+              onClick={() => setShowConfirmPassword((prev) => !prev)}
+              aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
+              style={{ position: 'absolute', right: '12px', top: '34px', background: 'none', border: 'none', cursor: 'pointer', fontSize: '17px', color: '#555' }}
+            >
+              {showConfirmPassword ? '🙈' : '👁️'}
+            </button>
           </div>
 
           <button type="submit" style={styles.button} className="premium-button" disabled={loading}>

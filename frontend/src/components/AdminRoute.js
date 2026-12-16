@@ -1,16 +1,20 @@
 import React from 'react';
 import { Navigate } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
+import { useAdminAuth } from '../context/AdminAuthContext';
 
 const AdminRoute = ({ children }) => {
-  const { user } = useAuth();
+  const { admin, verifying } = useAdminAuth();
 
-  if (!user) {
-    return <Navigate to="/login" replace />;
+  if (verifying) {
+    return (
+      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#0e1718', color: '#e5efe9', fontWeight: 600 }}>
+        Verifying admin session...
+      </div>
+    );
   }
 
-  if (user.role !== 'admin') {
-    return <Navigate to="/" replace />;
+  if (!admin || admin.role !== 'admin' || !admin.token) {
+    return <Navigate to="/admin/login" replace />;
   }
 
   return children;

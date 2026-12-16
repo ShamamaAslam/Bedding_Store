@@ -68,7 +68,11 @@ const dbFunctions = {
       } else if (colorQuery.includes('dark')) {
         query.shadeCategories = 'dark';
       } else {
-        query.shadeCategories = { $regex: new RegExp(color, 'i') };
+        query.$or = [
+          ...(query.$or || []),
+          { shadeCategories: { $regex: new RegExp(color, 'i') } },
+          { colors: { $regex: new RegExp(color, 'i') } }
+        ];
       }
     }
 
@@ -376,7 +380,39 @@ const assistantSeo = async (req, res) => {
     const keywordSet = new Set([...(nameParts || []), ...(catName ? [catName.toLowerCase()] : []), ...(fabric ? [fabric.toLowerCase()] : []), ...colorList.map(c => c.toLowerCase()), 'bedding', 'home textiles', 'Wajahat Fabrics']);
     const keywords = Array.from(keywordSet).slice(0, 20);
 
-    res.json({ success: true, suggestions: { metaTitle: titleCandidate, metaDescription: descCandidate, metaKeywords: keywords } });
+    let aiSuggestions = null;
+    try {
+      const seoPrompt = `Generate concise e-commerce SEO metadata in strict JSON only (no markdown fences) for this Wajahat Fabrics product:
+Name: ${prodName || 'Bedding Product'}
+Category: ${catName || 'Home Textiles'}
+Fabric: ${fabric || 'Premium Fabric'}
+Colors: ${colorList.join(', ') || 'Assorted'}
+Description: ${descSource || 'Premium quality home textile'}
+
+Return ONLY valid JSON:
+{"metaTitle":"max 68 chars","metaDescription":"max 155 chars","metaKeywords":["kw1","kw2","kw3","kw4","kw5","kw6"]}`;
+      const raw = await executeSimpleChat({ messages: [{ role: 'user', content: seoPrompt }] });
+      const jsonMatch = String(raw || '').match(/\{[\s\S]*\}/);
+      if (jsonMatch) {
+        const parsed = JSON.parse(jsonMatch[0]);
+        if (parsed.metaTitle && parsed.metaDescription) {
+          aiSuggestions = {
+            metaTitle: String(parsed.metaTitle).slice(0, 70),
+            metaDescription: String(parsed.metaDescription).slice(0, 160),
+            metaKeywords: Array.isArray(parsed.metaKeywords) && parsed.metaKeywords.length > 0
+              ? parsed.metaKeywords.map(k => String(k).trim()).filter(Boolean).slice(0, 20)
+              : keywords
+          };
+        }
+      }
+    } catch (aiErr) {
+      console.warn('AI SEO generation fallback used:', aiErr.message);
+    }
+
+    res.json({
+      success: true,
+      suggestions: aiSuggestions || { metaTitle: titleCandidate, metaDescription: descCandidate, metaKeywords: keywords }
+    });
   } catch (error) {
     res.status(500).json({ success: false, error: error.message });
   }

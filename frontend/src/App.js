@@ -1,7 +1,8 @@
 import React, { useEffect, useState, lazy, Suspense } from 'react';
-import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, useLocation } from 'react-router-dom';
 import { HelmetProvider } from 'react-helmet-async';
-import { AuthProvider } from './context/AuthContext';
+import { AuthProvider, useAuth } from './context/AuthContext';
+import { AdminAuthProvider } from './context/AdminAuthContext';
 import { CartProvider } from './context/CartContext';
 import Navbar from './components/Navbar';
 import Footer from './components/Footer';
@@ -9,18 +10,22 @@ import ChatAssistant from './components/ChatAssistant';
 import AdminRoute from './components/AdminRoute';
 import ProtectedRoute from './components/ProtectedRoute';
 import { storeMarketingSource } from './utils/attribution';
-import { trackSessionSource } from './utils/behaviorTracker';
+import { hydrateRecentlyViewedFromServer, trackSessionSource } from './utils/behaviorTracker';
+import { getStoreConfig, sendUserHeartbeat } from './services/api';
+import { hydrateStoreSaleFromServer } from './utils/pricing';
 
-// Dynamic lazy loading for route splitting (reduces main bundle size significantly)
 const Home = lazy(() => import('./pages/Home'));
 const Products = lazy(() => import('./pages/Products'));
 const ProductDetail = lazy(() => import('./pages/ProductDetail'));
 const Login = lazy(() => import('./pages/Login'));
 const Register = lazy(() => import('./pages/Register'));
+const VerifyEmail = lazy(() => import('./pages/VerifyEmail'));
 const ForgotPassword = lazy(() => import('./pages/ForgotPassword'));
 const ResetPassword = lazy(() => import('./pages/ResetPassword'));
 const Cart = lazy(() => import('./pages/Cart'));
+const AdminLogin = lazy(() => import('./pages/AdminLogin'));
 const AdminPanel = lazy(() => import('./pages/AdminPanel'));
+const RoomStylist = lazy(() => import('./pages/RoomStylist'));
 const Checkout = lazy(() => import('./pages/Checkout'));
 const ThankYou = lazy(() => import('./pages/ThankYou'));
 const Profile = lazy(() => import('./pages/Profile'));
@@ -33,8 +38,12 @@ const ReturnPolicy = lazy(() => import('./pages/ReturnPolicy'));
 const ShippingPolicy = lazy(() => import('./pages/ShippingPolicy'));
 const NotFound = lazy(() => import('./pages/NotFound'));
 
-function App() {
+function AppContent() {
+  const location = useLocation();
+  const { user } = useAuth();
+  const isAdminArea = location.pathname.startsWith('/admin');
   const publicUrl = process.env.PUBLIC_URL || '';
+  const [, setSaleSyncTick] = useState(0);
   const [showIntro, setShowIntro] = useState(() => {
     try {
       // Performance Audit Bypass:
@@ -52,9 +61,9 @@ function App() {
           return false;
         }
       }
-      return sessionStorage.getItem('wf_intro_seen') !== '1';
+      return !window.location.pathname.startsWith('/admin') && sessionStorage.getItem('wf_intro_seen') !== '1';
     } catch {
-      return true;
+      return !window.location.pathname.startsWith('/admin');
     }
   });
 
@@ -74,107 +83,157 @@ function App() {
   }, [showIntro]);
 
   useEffect(() => {
+    if (isAdminArea) return;
     const source = storeMarketingSource();
     trackSessionSource(source);
-  }, []);
 
+    getStoreConfig()
+      .then((res) => {
+        if (res.data?.config) {
+          hydrateStoreSaleFromServer(res.data.config);
+        }
+      })
+      .catch(() => {});
+
+    hydrateRecentlyViewedFromServer().catch(() => {});
+
+    const onSaleUpdated = () => setSaleSyncTick((t) => t + 1);
+    window.addEventListener('wf_store_sale_updated', onSaleUpdated);
+    return () => window.removeEventListener('wf_store_sale_updated', onSaleUpdated);
+  }, [isAdminArea]);
+
+  // 5-second live presence heartbeat for logged-in storefront users
+  useEffect(() => {
+    if (isAdminArea || !user?.token) return;
+
+    const ping = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      sendUserHeartbeat().catch(() => {});
+    };
+
+    ping();
+    const intervalId = window.setInterval(ping, 3000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') ping();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [isAdminArea, user?.token]);
+
+  return (
+    <>
+      {!isAdminArea && showIntro && (
+        <div style={introStyles.overlay}>
+          <div style={introStyles.glowA} />
+          <div style={introStyles.glowB} />
+          <div style={introStyles.panel}>
+            <div style={introStyles.logoShell}>
+              <img src={`${publicUrl}/brand-logo.png`} alt="Wajahat Fabrics" style={introStyles.logo} />
+            </div>
+            <div style={introStyles.textBlock}>
+              <div style={introStyles.kicker}>Luxury Bedding & Home Textiles</div>
+              <div style={introStyles.title}>Wajahat Fabrics and bedding store</div>
+              <div style={introStyles.sub}>Curated comfort. Elevated style. Premium shopping.</div>
+            </div>
+            <div style={introStyles.loaderRow}>
+              <span style={introStyles.loaderDot} />
+              <span style={introStyles.loaderDot} />
+              <span style={introStyles.loaderDot} />
+            </div>
+          </div>
+        </div>
+      )}
+      {!isAdminArea && <Navbar />}
+      <Suspense fallback={<div style={{ minHeight: '60vh' }} />}>
+        <Routes>
+          <Route path="/" element={<Home />} />
+          <Route path="/products" element={<Products />} />
+          <Route path="/products/:id" element={<ProductDetail />} />
+          <Route path="/room-stylist" element={<RoomStylist />} />
+          <Route path="/contact" element={<Contact />} />
+          <Route path="/privacy-policy" element={<PrivacyPolicy />} />
+          <Route path="/terms-conditions" element={<TermsConditions />} />
+          <Route path="/return-policy" element={<ReturnPolicy />} />
+          <Route path="/shipping-policy" element={<ShippingPolicy />} />
+          <Route path="/login" element={<Login />} />
+          <Route path="/register" element={<Register />} />
+          <Route path="/verify-email/:token" element={<VerifyEmail />} />
+          <Route path="/forgotpassword" element={<ForgotPassword />} />
+          <Route path="/resetpassword/:resettoken" element={<ResetPassword />} />
+          <Route path="/cart" element={<Cart />} />
+          <Route
+            path="/wishlist"
+            element={
+              <ProtectedRoute>
+                <Wishlist />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/checkout"
+            element={
+              <ProtectedRoute>
+                <Checkout />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/profile"
+            element={
+              <ProtectedRoute>
+                <Profile />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/thank-you"
+            element={
+              <ProtectedRoute>
+                <ThankYou />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/payment/secure-gateway"
+            element={
+              <ProtectedRoute>
+                <SecureGateway />
+              </ProtectedRoute>
+            }
+          />
+          <Route path="/admin/login" element={<AdminLogin />} />
+          <Route
+            path="/admin"
+            element={
+              <AdminRoute>
+                <AdminPanel />
+              </AdminRoute>
+            }
+          />
+          <Route path="*" element={<NotFound />} />
+        </Routes>
+      </Suspense>
+      {!isAdminArea && <ChatAssistant />}
+      {!isAdminArea && <Footer />}
+    </>
+  );
+}
+
+function App() {
   return (
     <HelmetProvider>
       <AuthProvider>
-        <CartProvider>
-          <Router>
-            {showIntro && (
-              <div style={introStyles.overlay}>
-                <div style={introStyles.glowA} />
-                <div style={introStyles.glowB} />
-                <div style={introStyles.panel}>
-                  <div style={introStyles.logoShell}>
-                    <img src={`${publicUrl}/brand-logo.png`} alt="Wajahat Fabrics" style={introStyles.logo} />
-                  </div>
-                  <div style={introStyles.textBlock}>
-                    <div style={introStyles.kicker}>Luxury Bedding & Home Textiles</div>
-                    <div style={introStyles.title}>Wajahat Fabrics and bedding store</div>
-                    <div style={introStyles.sub}>Curated comfort. Elevated style. Premium shopping.</div>
-                  </div>
-                  <div style={introStyles.loaderRow}>
-                    <span style={introStyles.loaderDot} />
-                    <span style={introStyles.loaderDot} />
-                    <span style={introStyles.loaderDot} />
-                  </div>
-                </div>
-              </div>
-            )}
-            <Navbar />
-            <Suspense fallback={<div style={{ minHeight: '60vh' }} />}>
-              <Routes>
-                <Route path="/" element={<Home />} />
-                <Route path="/products" element={<Products />} />
-                <Route path="/products/:id" element={<ProductDetail />} />
-                <Route path="/contact" element={<Contact />} />
-                <Route path="/privacy-policy" element={<PrivacyPolicy />} />
-                <Route path="/terms-conditions" element={<TermsConditions />} />
-                <Route path="/return-policy" element={<ReturnPolicy />} />
-                <Route path="/shipping-policy" element={<ShippingPolicy />} />
-                <Route path="/login" element={<Login />} />
-                <Route path="/register" element={<Register />} />
-                <Route path="/forgotpassword" element={<ForgotPassword />} />
-                <Route path="/resetpassword/:resettoken" element={<ResetPassword />} />
-                <Route path="/cart" element={<Cart />} />
-                <Route
-                  path="/wishlist"
-                  element={
-                    <ProtectedRoute>
-                      <Wishlist />
-                    </ProtectedRoute>
-                  }
-                />
-                <Route
-                  path="/checkout"
-                  element={
-                    <ProtectedRoute>
-                      <Checkout />
-                    </ProtectedRoute>
-                  }
-                />
-                <Route
-                  path="/profile"
-                  element={
-                    <ProtectedRoute>
-                      <Profile />
-                    </ProtectedRoute>
-                  }
-                />
-                <Route
-                  path="/thank-you"
-                  element={
-                    <ProtectedRoute>
-                      <ThankYou />
-                    </ProtectedRoute>
-                  }
-                />
-                <Route
-                  path="/payment/secure-gateway"
-                  element={
-                    <ProtectedRoute>
-                      <SecureGateway />
-                    </ProtectedRoute>
-                  }
-                />
-                <Route
-                  path="/admin"
-                  element={
-                    <AdminRoute>
-                      <AdminPanel />
-                    </AdminRoute>
-                  }
-                />
-                <Route path="*" element={<NotFound />} />
-              </Routes>
-            </Suspense>
-            <ChatAssistant />
-            <Footer />
-          </Router>
-        </CartProvider>
+        <AdminAuthProvider>
+          <CartProvider>
+            <Router>
+              <AppContent />
+            </Router>
+          </CartProvider>
+        </AdminAuthProvider>
       </AuthProvider>
     </HelmetProvider>
   );

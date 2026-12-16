@@ -11,7 +11,7 @@ import { loadStripe } from '@stripe/stripe-js';
 import { Elements, CardElement, useStripe, useElements } from '@stripe/react-stripe-js';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
-import { createOrder, createPaymentIntent, createPayfastSession } from '../services/api';
+import { createOrder, createPaymentIntent, createPayfastSession, validateCoupon } from '../services/api';
 import { getEffectivePrice, getOriginalPrice, getSaleLabel } from '../utils/pricing';
 import { getStoredMarketingSource } from '../utils/attribution';
 import { getBehaviorSessionId, trackCheckoutEvent } from '../utils/behaviorTracker';
@@ -26,7 +26,6 @@ const stripePromise = loadStripe(process.env.REACT_APP_STRIPE_PUBLISHABLE_KEY ||
     console.error('Failed to load Stripe.js', err);
     return null;
   });
-const COUPON_KEY = 'wf_applied_coupon';
 const DELIVERY_CHARGE = 250;
 
 const PAKISTAN_STATES = [
@@ -51,7 +50,7 @@ const PAKISTAN_CITIES = {
 
 // ── Inner Checkout Form (must be inside <Elements>) ───────────────────────────
 const CheckoutForm = () => {
-  const { cartItems, totalPrice, clearCart } = useCart();
+  const { cartItems, totalPrice, clearCart, appliedCoupon: coupon, applyCoupon, clearCoupon, refreshCartPrices } = useCart();
   const { user } = useAuth();
   const navigate = useNavigate();
   const stripe = useStripe();
@@ -68,21 +67,34 @@ const CheckoutForm = () => {
     notes: ''
   });
   const [cardError, setCardError] = useState('');
-  const [coupon, setCoupon] = useState(() => {
+  const [couponInput, setCouponInput] = useState('');
+  const [couponStatus, setCouponStatus] = useState({ error: '', busy: false });
+
+  const handleApplyCouponCode = async () => {
+    const code = couponInput.trim().toUpperCase();
+    if (!code) return;
+    setCouponStatus({ error: '', busy: true });
     try {
-      const raw = localStorage.getItem(COUPON_KEY);
-      const parsed = raw ? JSON.parse(raw) : null;
-      if (!parsed?.code || !parsed?.discountPercent) return null;
-      return parsed;
-    } catch {
-      return null;
+      const res = await validateCoupon(code);
+      if (res.data?.success && res.data?.coupon) {
+        applyCoupon(res.data.coupon);
+        setCouponInput('');
+        setCouponStatus({ error: '', busy: false });
+      }
+    } catch (err) {
+      setCouponStatus({ error: err.response?.data?.message || 'Invalid coupon code', busy: false });
     }
-  });
+  };
 
   const discountAmount = coupon ? Math.round((totalPrice * coupon.discountPercent) / 100) : 0;
   const discountedSubtotal = Math.max(0, totalPrice - discountAmount);
   const payableTotal = discountedSubtotal + DELIVERY_CHARGE;
   const cityOptions = PAKISTAN_CITIES[formData.state] || [];
+
+  useEffect(() => {
+    refreshCartPrices();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     trackCheckoutEvent({
@@ -170,7 +182,6 @@ const CheckoutForm = () => {
             metadata: { paymentMethod: 'Card' }
           });
           clearCart();
-          localStorage.removeItem(COUPON_KEY);
           setLoading(false);
           // Redirect to Payfast sandbox or local secure gateway redirect URL
           window.location.href = payfastRes.data.redirectUrl;
@@ -195,7 +206,6 @@ const CheckoutForm = () => {
           }
         });
         clearCart();
-        localStorage.removeItem(COUPON_KEY);
         setSubmitMessage({
           type: 'success',
           text: `Order placed successfully! Order ID: #${placedOrder._id.slice(-8)}`
@@ -361,16 +371,36 @@ const CheckoutForm = () => {
             </div>
           ))}
 
+          {!coupon && (
+            <div style={{ margin: '12px 0' }}>
+              <div style={{ display: 'flex', gap: '8px' }}>
+                <input
+                  type="text"
+                  value={couponInput}
+                  onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
+                  placeholder="Promo code (e.g. SAVE10)"
+                  style={{ ...styles.input, flex: 1, padding: '8px 10px', fontSize: '13px' }}
+                />
+                <button
+                  type="button"
+                  onClick={handleApplyCouponCode}
+                  disabled={couponStatus.busy}
+                  style={{ padding: '8px 14px', borderRadius: '8px', border: 'none', background: '#0e7a6d', color: '#fff', fontWeight: 700, cursor: 'pointer', fontSize: '13px' }}
+                >
+                  {couponStatus.busy ? '...' : 'Apply'}
+                </button>
+              </div>
+              {couponStatus.error && <div style={{ color: '#c0392b', fontSize: '12px', marginTop: '4px' }}>{couponStatus.error}</div>}
+            </div>
+          )}
+
           {coupon && (
             <button
               type="button"
               style={styles.clearCouponBtn}
-              onClick={() => {
-                localStorage.removeItem(COUPON_KEY);
-                setCoupon(null);
-              }}
+              onClick={clearCoupon}
             >
-              Remove Coupon
+              Remove Coupon ({coupon.code})
             </button>
           )}
 

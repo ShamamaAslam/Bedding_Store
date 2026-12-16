@@ -1,4 +1,6 @@
 const Product = require('../Models/Products');
+const Coupon = require('../Models/Coupon');
+const StoreConfig = require('../Models/StoreConfig');
 const sendEmail = require('./sendEmail');
 
 const VALID_COUPONS = {
@@ -10,12 +12,56 @@ const VALID_COUPONS = {
 
 const DELIVERY_CHARGE = 250;
 
+const normalizeSizeName = (value = '') => String(value).trim().toLowerCase();
+
+const getProductUnitPrice = (product, selectedSize = '', storeSalePercent = 0) => {
+  if (!product) return 0;
+
+  let basePrice = Number(product.price || 0);
+
+  if (Array.isArray(product.sizePrices) && product.sizePrices.length > 0) {
+    const targetSize = normalizeSizeName(selectedSize);
+    const match = targetSize
+      ? product.sizePrices.find((entry) => normalizeSizeName(entry?.size) === targetSize)
+      : null;
+
+    const matchedPrice = Number(match?.price);
+    if (Number.isFinite(matchedPrice) && matchedPrice >= 0) {
+      basePrice = matchedPrice;
+    } else {
+      const numericPrices = product.sizePrices
+        .map((entry) => Number(entry?.price))
+        .filter((val) => Number.isFinite(val) && val >= 0);
+      if (numericPrices.length > 0) {
+        basePrice = Math.min(...numericPrices);
+      }
+    }
+  } else {
+    const discountVal = Number(product.discountPrice || 0);
+    if (discountVal > 0) {
+      const expires = product.discountExpires;
+      if (!expires || Date.now() <= new Date(expires).getTime()) {
+        return discountVal;
+      }
+    }
+  }
+
+  if (storeSalePercent > 0) {
+    return Math.max(0, Math.round(basePrice - (basePrice * storeSalePercent) / 100));
+  }
+
+  return basePrice;
+};
+
 /**
  * Recalculates and validates the total amount of an order securely using database prices.
  */
-const calculateSecureOrderTotal = async ({ items, couponCode, discountPercent }) => {
+const calculateSecureOrderTotal = async ({ items, couponCode }) => {
   let calculatedSubtotal = 0;
   const verifiedItems = [];
+
+  const storeConfig = await StoreConfig.getOrCreateConfig().catch(() => null);
+  const storeSalePercent = storeConfig?.storeSalePercent || 0;
 
   for (const item of items) {
     const product = await Product.findById(item.product);
@@ -23,15 +69,15 @@ const calculateSecureOrderTotal = async ({ items, couponCode, discountPercent })
       throw new Error(`Product matching ID ${item.product} not found in database.`);
     }
 
-    const price = product.discountPrice || product.price || 0;
-    calculatedSubtotal += price * item.quantity;
-    
-    // Add verified prices for saving to the order items record
+    const price = getProductUnitPrice(product, item.size || item.selectedSize, storeSalePercent);
+    const qty = Math.max(1, Number(item.quantity || 1));
+    calculatedSubtotal += price * qty;
+
     verifiedItems.push({
       product: item.product,
       name: product.name,
-      price: price,
-      quantity: item.quantity,
+      price,
+      quantity: qty,
       size: item.size,
       color: item.color
     });
@@ -40,7 +86,13 @@ const calculateSecureOrderTotal = async ({ items, couponCode, discountPercent })
   let finalDiscountPercent = 0;
   if (couponCode) {
     const uppercaseCode = couponCode.toUpperCase().trim();
-    if (VALID_COUPONS[uppercaseCode] !== undefined) {
+    const dbCoupon = await Coupon.findOne({ code: uppercaseCode, isActive: true }).lean();
+    if (dbCoupon) {
+      if (dbCoupon.expiresAt && Date.now() > new Date(dbCoupon.expiresAt).getTime()) {
+        throw new Error(`Discount coupon code has expired: ${couponCode}`);
+      }
+      finalDiscountPercent = dbCoupon.discountPercent;
+    } else if (VALID_COUPONS[uppercaseCode] !== undefined) {
       finalDiscountPercent = VALID_COUPONS[uppercaseCode];
     } else {
       throw new Error(`Invalid discount coupon code: ${couponCode}`);
@@ -67,7 +119,6 @@ const decrementProductStock = async (items) => {
   const decrementedItems = [];
 
   for (const item of items) {
-    // Atomic update: only decrement if stock is >= quantity
     const updatedProduct = await Product.findOneAndUpdate(
       { _id: item.product, stock: { $gte: item.quantity } },
       { $inc: { stock: -item.quantity, purchases: item.quantity } },
@@ -75,7 +126,6 @@ const decrementProductStock = async (items) => {
     );
 
     if (!updatedProduct) {
-      // Rollback all previously decremented items
       for (const rolledBack of decrementedItems) {
         await Product.findByIdAndUpdate(rolledBack.product, {
           $inc: { stock: rolledBack.quantity, purchases: -rolledBack.quantity }
@@ -99,7 +149,7 @@ const decrementProductStock = async (items) => {
 const sendOrderConfirmationEmail = async (order, userEmail) => {
   try {
     const itemsList = order.items
-      .map(item => `• ${item.quantity}x ${item.name} (${item.size || 'Standard'}/${item.color || 'None'}) — Rs. ${item.price * item.quantity}`)
+      .map((item) => `• ${item.quantity}x ${item.name} (${item.size || 'Standard'}/${item.color || 'None'}) — Rs. ${item.price * item.quantity}`)
       .join('\n');
 
     const address = order.shippingAddress;
@@ -127,22 +177,23 @@ We are processing your order and will dispatch it shortly. Standard delivery tak
 For support, call us at +92 327 6354709.
 
 Best Regards,
-Wajahat Fabrics Team
-Plot 23-C, Sector G, LDA Scheme, Lahore, Pakistan.`;
+Wajahat Fabrics Team`;
 
     await sendEmail({
       email: userEmail,
-      subject: `Order Confirmed! Reference #${order._id.toString().slice(-8)} — Wajahat Fabrics`,
+      subject: `Order Confirmed — Wajahat Fabrics (#${order._id.toString().slice(-8)})`,
       message: emailBody
     });
-  } catch (error) {
-    console.error('Failed to send transactional order email:', error.message);
+  } catch (err) {
+    console.error('Failed to send order confirmation email:', err.message);
   }
 };
 
 module.exports = {
+  VALID_COUPONS,
+  DELIVERY_CHARGE,
+  getProductUnitPrice,
   calculateSecureOrderTotal,
   decrementProductStock,
-  sendOrderConfirmationEmail,
-  DELIVERY_CHARGE
+  sendOrderConfirmationEmail
 };

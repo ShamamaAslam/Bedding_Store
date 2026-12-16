@@ -1,6 +1,40 @@
 const STORE_SALE_KEY = 'wf_store_sale_percent';
+const STORE_SALE_EXPIRES_KEY = 'wf_store_sale_expires';
+
+let serverSaleState = {
+  percent: null,
+  expiresAt: null
+};
 
 const normalizeSizeName = (value = '') => String(value).trim().toLowerCase();
+
+export const hydrateStoreSaleFromServer = ({ storeSalePercent = 0, storeSaleExpiresAt = null } = {}) => {
+  const num = Number(storeSalePercent || 0);
+  const expiresIso = storeSaleExpiresAt ? new Date(storeSaleExpiresAt).toISOString() : null;
+  const expired = expiresIso && Date.now() > new Date(expiresIso).getTime();
+
+  const normalized = !expired && Number.isFinite(num) && num > 0 ? Math.min(90, Math.round(num)) : 0;
+  serverSaleState = {
+    percent: normalized,
+    expiresAt: normalized > 0 ? expiresIso : null
+  };
+
+  try {
+    if (normalized > 0) {
+      localStorage.setItem(STORE_SALE_KEY, String(normalized));
+      if (expiresIso) localStorage.setItem(STORE_SALE_EXPIRES_KEY, expiresIso);
+      else localStorage.removeItem(STORE_SALE_EXPIRES_KEY);
+    } else {
+      localStorage.removeItem(STORE_SALE_KEY);
+      localStorage.removeItem(STORE_SALE_EXPIRES_KEY);
+    }
+    window.dispatchEvent(new CustomEvent('wf_store_sale_updated', { detail: serverSaleState }));
+  } catch {
+    // ignore storage/event failures
+  }
+
+  return normalized;
+};
 
 export const getSizePrice = (product, selectedSize) => {
   if (!product) return null;
@@ -33,13 +67,21 @@ const getBasePrice = (product, selectedSize) => {
 };
 
 export const getStoreSalePercent = () => {
+  if (serverSaleState.percent !== null) {
+    if (serverSaleState.expiresAt && Date.now() > new Date(serverSaleState.expiresAt).getTime()) {
+      serverSaleState = { percent: 0, expiresAt: null };
+      return 0;
+    }
+    return serverSaleState.percent;
+  }
+
   try {
-    const expires = localStorage.getItem('wf_store_sale_expires');
+    const expires = localStorage.getItem(STORE_SALE_EXPIRES_KEY);
     if (expires) {
       const expireTime = new Date(expires).getTime();
       if (Date.now() > expireTime) {
         localStorage.removeItem(STORE_SALE_KEY);
-        localStorage.removeItem('wf_store_sale_expires');
+        localStorage.removeItem(STORE_SALE_EXPIRES_KEY);
         return 0;
       }
     }
@@ -54,11 +96,10 @@ export const getEffectivePrice = (product, selectedSize = product?.selectedSize)
   if (!product) return 0;
 
   const basePrice = getBasePrice(product, selectedSize);
-  
-  // Check if product-level discount has expired
+
   let hasValidProductDiscount = false;
   let productDiscount = 0;
-  
+
   if (!(Array.isArray(product.sizePrices) && product.sizePrices.length > 0)) {
     const discountVal = Number(product.discountPrice || 0);
     if (discountVal > 0) {
@@ -130,30 +171,15 @@ export const getOriginalPrice = (product, selectedSize = product?.selectedSize) 
 };
 
 export const setStoreSalePercent = (percent, expiresAt = null) => {
-  try {
-    const value = Number(percent);
-    if (!Number.isFinite(value) || value <= 0) {
-      localStorage.removeItem(STORE_SALE_KEY);
-      localStorage.removeItem('wf_store_sale_expires');
-      window.dispatchEvent(new StorageEvent('storage', { key: STORE_SALE_KEY, newValue: null }));
-      return 0;
-    }
-
-    const normalized = Math.min(90, Math.max(0, Math.round(value)));
-    localStorage.setItem(STORE_SALE_KEY, String(normalized));
-    if (expiresAt) {
-      localStorage.setItem('wf_store_sale_expires', new Date(expiresAt).toISOString());
-    } else {
-      localStorage.removeItem('wf_store_sale_expires');
-    }
-    window.dispatchEvent(new StorageEvent('storage', { key: STORE_SALE_KEY, newValue: String(normalized) }));
-    return normalized;
-  } catch {
-    return 0;
-  }
+  return hydrateStoreSaleFromServer({
+    storeSalePercent: percent,
+    storeSaleExpiresAt: expiresAt
+  });
 };
 
 export const clearStoreSale = () => {
-  localStorage.removeItem('wf_store_sale_expires');
-  setStoreSalePercent(0);
+  return hydrateStoreSaleFromServer({
+    storeSalePercent: 0,
+    storeSaleExpiresAt: null
+  });
 };

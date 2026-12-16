@@ -16,8 +16,17 @@ const assistantRoutes = require('./Routes/AssistantRoutes');
 const analyticsRoutes = require('./Routes/AnalyticsRoutes');
 const contactRoutes = require('./Routes/ContactRoutes');
 const whatsappRoutes = require('./Routes/WhatsappRoutes');
+const adminRoutes = require('./Routes/AdminRoute');
+const emailCampaignRoutes = require('./Routes/EmailCampaignRoutes');
+const roomStylistRoutes = require('./Routes/RoomStylistRoutes');
+const storeRoutes = require('./Routes/StoreRoutes');
+const StoredImage = require('./Models/StoredImage');
+const Coupon = require('./Models/Coupon');
+const { syncEnvAdmin } = require('./Controllers/adminAuthController');
+const { syncDiskUploadsToMongo } = require('./Utils/imageStorage');
 
 const app = express();
+app.set('trust proxy', 1);
 const uploadsDir = path.join(__dirname, 'uploads');
 let allowedOrigins = (process.env.FRONTEND_URL || 'http://localhost:3000')
   .split(',')
@@ -50,12 +59,6 @@ app.use(cors({
 }));
 // Gzip compress all API responses (reduces sizes ~70%)
 app.use(compression());
-app.use(express.json());
-// Cache uploaded product images for 30 days in browsers
-app.use('/uploads', express.static(uploadsDir, {
-  maxAge: '30d',
-  immutable: true
-}));
 
 // WAHA signs the original JSON bytes, so this route must run before express.json().
 app.use(
@@ -63,6 +66,34 @@ app.use(
   express.raw({ type: 'application/json', limit: '1mb' }),
   whatsappRoutes
 );
+app.use(express.json());
+
+// Serve uploaded images from MongoDB first (persists across Render restarts),
+// falling back to local disk static folder if not yet migrated.
+app.get('/uploads/:filename', async (req, res, next) => {
+  try {
+    const filename = String(req.params.filename || '').trim();
+    if (!filename || filename.includes('..') || filename.includes('/')) {
+      return next();
+    }
+    const imageDoc = await StoredImage.findOne({ filename }).lean();
+    if (!imageDoc || !imageDoc.data) {
+      return next();
+    }
+    const buffer = Buffer.isBuffer(imageDoc.data) ? imageDoc.data : Buffer.from(imageDoc.data.buffer || imageDoc.data);
+    res.set('Content-Type', imageDoc.contentType || 'image/jpeg');
+    res.set('Cache-Control', 'public, max-age=31536000, immutable');
+    return res.send(buffer);
+  } catch (err) {
+    return next();
+  }
+});
+
+// Cache local uploaded images for 30 days when no MongoDB copy exists.
+app.use('/uploads', express.static(uploadsDir, {
+  maxAge: '30d',
+  immutable: true
+}));
 app.use('/api/auth', authRoutes);
 app.use('/api/categories', categoryRoutes);
 app.use('/api/products', productRoutes);
@@ -71,6 +102,10 @@ app.use('/api/payment', paymentRoutes);
 app.use('/api/assistant', assistantRoutes);
 app.use('/api/analytics', analyticsRoutes);
 app.use('/api/contact', contactRoutes);
+app.use('/api/admin', adminRoutes);
+app.use('/api/marketing', emailCampaignRoutes);
+app.use('/api/room-stylist', roomStylistRoutes);
+app.use('/api/store', storeRoutes);
 
 app.get('/', (req, res) => res.send('WF Bedding Store API is running 🚀'));
 
@@ -86,7 +121,12 @@ const mongooseOptions = {
 
 const connectWithRetry = () => {
   mongoose.connect(process.env.MONGO_URI, mongooseOptions)
-    .then(() => console.log('✅ MongoDB Connected!'))
+    .then(() => {
+      console.log('✅ MongoDB Connected!');
+      syncEnvAdmin();
+      Coupon.ensureDefaultCoupons().catch(() => {});
+      syncDiskUploadsToMongo().catch(() => {});
+    })
     .catch((err) => {
       console.error('❌ MongoDB connection error:', err && err.message ? err.message : err);
       console.log('Retrying MongoDB connection in 5 seconds...');

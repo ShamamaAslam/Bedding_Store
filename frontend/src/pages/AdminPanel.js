@@ -1,17 +1,30 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
+import { useAdminAuth } from '../context/AdminAuthContext';
 import { getProductImage, makeAbsoluteUrl } from '../utils/productImage';
-import { clearStoreSale, getStoreSalePercent, setStoreSalePercent } from '../utils/pricing';
+import { clearStoreSale, getStoreSalePercent, hydrateStoreSaleFromServer, setStoreSalePercent } from '../utils/pricing';
+import { getStoreConfig } from '../services/api';
 import {
   getProducts, createProduct, updateProduct, deleteProduct,
   getCategories, createCategory, updateCategory, deleteCategory,
   getAllOrders, updateOrderStatus,
-  getAllUsers, updateUserRole,
-  updatePassword,
+  getAllUsers, updateUserStatus, deleteUserByAdmin,
+  changeAdminPassword,
   assistantSeo,
-  getAnalytics
-} from '../services/api';
+  getAnalytics,
+  getMarketingAudience,
+  sendMarketingCampaign,
+  getEmailStatus,
+  sendTestEmail,
+  getAdminRoomStylistConfig,
+  updateAdminRoomStylistConfig,
+  updateAdminStoreSale,
+  getAdminCoupons,
+  saveAdminCoupon,
+  deleteAdminCoupon,
+  getAdminStorageStats,
+  migrateAdminUploads
+} from '../services/adminApi';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 const getCatIcon = (name = '') => {
@@ -151,7 +164,7 @@ const buildProductDraft = (product, { duplicate = false } = {}) => {
 
 // ═════════════════════════════════════════════════════════════════════════════
 const AdminPanel = () => {
-  const { user } = useAuth();
+  const { admin, logoutAdmin, updateAdminToken } = useAdminAuth();
   const navigate = useNavigate();
 
   const [tab, setTab] = useState('products');
@@ -159,6 +172,7 @@ const AdminPanel = () => {
   const [categories, setCategories] = useState([]);
   const [orders, setOrders] = useState([]);
   const [users, setUsers] = useState([]);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [loading, setLoading] = useState(false);
 
   const [showProductForm, setShowProductForm] = useState(false);
@@ -189,6 +203,52 @@ const AdminPanel = () => {
   const [analyticsData, setAnalyticsData] = useState(null);
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
 
+  // ── Email Campaigns (Brevo) State ────────────────────────
+  const [audienceData, setAudienceData] = useState(null);
+  const [audienceLoading, setAudienceLoading] = useState(false);
+  const [emailStatus, setEmailStatus] = useState(null);
+  const [testEmailInput, setTestEmailInput] = useState('');
+  const [testEmailBusy, setTestEmailBusy] = useState(false);
+  const [campaignBusy, setCampaignBusy] = useState(false);
+  const [campaignResult, setCampaignResult] = useState(null);
+  const [campaignForm, setCampaignForm] = useState({
+    audience: 'all_active',
+    testEmail: '',
+    manualEmails: '',
+    subject: '',
+    headline: '',
+    discountText: '',
+    promoCode: '',
+    message: '',
+    ctaLabel: 'Shop Offer Now',
+    ctaPath: '/products'
+  });
+
+  // ── AI Room Stylist Admin Control State ──────────────────
+  const [roomConfigLoading, setRoomConfigLoading] = useState(false);
+  const [roomConfigSaving, setRoomConfigSaving] = useState(false);
+  const [roomConfig, setRoomConfig] = useState({
+    isEnabled: true,
+    allowedCategories: [],
+    excludedProductIds: [],
+    maxRecommendations: 4,
+    includeOutOfStock: false,
+    previewMode: 'ai_and_moodboard',
+    customInstructions: '',
+    roomTypesText: 'Auto-detect, Bedroom, Living Room, Guest Room, Lounge, Prayer Corner',
+    stylePresetsText: 'Luxury Modern, Warm Neutral, Royal Classic, Minimalist Cozy, Soft Pastel',
+    totalAnalyses: 0,
+    lastAnalyzedAt: null,
+    recentLogs: []
+  });
+
+  // ── Server Storage & Coupons State ───────────────────────
+  const [storageStats, setStorageStats] = useState(null);
+  const [migratingUploads, setMigratingUploads] = useState(false);
+  const [coupons, setCoupons] = useState([]);
+  const [couponForm, setCouponForm] = useState({ code: '', discountPercent: '', description: '' });
+  const [couponSaving, setCouponSaving] = useState(false);
+
   const [newCategory, setNewCategory] = useState({ name: '', description: '', image: '' });
   const [newCategoryImageFile, setNewCategoryImageFile] = useState(null);
   const [quickCategoryName, setQuickCategoryName] = useState('');
@@ -208,11 +268,14 @@ const AdminPanel = () => {
     }
     setPasswordLoading(true);
     try {
-      await updatePassword({
+      const res = await changeAdminPassword({
         currentPassword: passwordData.currentPassword,
         newPassword: passwordData.newPassword
       });
-      flash('✅ Password updated successfully!');
+      if (res.data?.token) {
+        updateAdminToken(res.data.token);
+      }
+      flash('✅ Admin password updated securely!');
       setShowPasswordModal(false);
       setPasswordData({ currentPassword: '', newPassword: '', confirmPassword: '' });
       setShowPasswords(false);
@@ -267,7 +330,203 @@ const AdminPanel = () => {
     if (tab === 'orders') loadOrders();
     if (tab === 'users') loadUsers();
     if (tab === 'analytics') loadAnalytics();
+    if (tab === 'campaigns') loadAudience();
+    if (tab === 'room_stylist') loadRoomConfig();
+    if (tab === 'storage') loadStorageAndCoupons();
   }, [tab]);
+
+  // Live 5-second heartbeat monitor on Customers tab
+  useEffect(() => {
+    if (tab !== 'users') return;
+    const refreshId = window.setInterval(() => {
+      loadUsers().catch(() => {});
+      setNowMs(Date.now());
+    }, 3500);
+    const tickId = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1500);
+    return () => {
+      window.clearInterval(refreshId);
+      window.clearInterval(tickId);
+    };
+  }, [tab]);
+
+  const loadStorageAndCoupons = async () => {
+    try {
+      const [statsRes, couponsRes] = await Promise.all([
+        getAdminStorageStats().catch(() => null),
+        getAdminCoupons().catch(() => null)
+      ]);
+      if (statsRes?.data?.storage) setStorageStats(statsRes.data.storage);
+      if (couponsRes?.data?.coupons) setCoupons(couponsRes.data.coupons);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleMigrateUploads = async () => {
+    setMigratingUploads(true);
+    try {
+      const res = await migrateAdminUploads();
+      flash(`✅ ${res.data?.message || 'Uploads synced to MongoDB!'}`);
+      await loadStorageAndCoupons();
+    } catch (err) {
+      flash('❌ ' + getApiErrorText(err), 'error');
+    } finally {
+      setMigratingUploads(false);
+    }
+  };
+
+  const handleSaveCoupon = async (e) => {
+    e.preventDefault();
+    setCouponSaving(true);
+    try {
+      const res = await saveAdminCoupon({
+        code: couponForm.code.trim().toUpperCase(),
+        discountPercent: Number(couponForm.discountPercent),
+        description: couponForm.description.trim()
+      });
+      if (res.data?.success) {
+        flash(`✅ ${res.data.message}`);
+        setCouponForm({ code: '', discountPercent: '', description: '' });
+        await loadStorageAndCoupons();
+      }
+    } catch (err) {
+      flash('❌ ' + getApiErrorText(err), 'error');
+    } finally {
+      setCouponSaving(false);
+    }
+  };
+
+  const handleDeleteCoupon = async (id) => {
+    if (!window.confirm('Delete this coupon?')) return;
+    try {
+      await deleteAdminCoupon(id);
+      flash('🗑️ Coupon deleted');
+      await loadStorageAndCoupons();
+    } catch (err) {
+      flash('❌ ' + getApiErrorText(err), 'error');
+    }
+  };
+
+  const loadRoomConfig = async () => {
+    try {
+      setRoomConfigLoading(true);
+      const res = await getAdminRoomStylistConfig();
+      const cfg = res?.data?.config;
+      if (cfg) {
+        setRoomConfig({
+          isEnabled: cfg.isEnabled !== false,
+          allowedCategories: Array.isArray(cfg.allowedCategories) ? cfg.allowedCategories : [],
+          excludedProductIds: Array.isArray(cfg.excludedProductIds) ? cfg.excludedProductIds : [],
+          maxRecommendations: cfg.maxRecommendations || 4,
+          includeOutOfStock: Boolean(cfg.includeOutOfStock),
+          previewMode: cfg.previewMode || 'ai_and_moodboard',
+          customInstructions: cfg.customInstructions || '',
+          roomTypesText: (cfg.roomTypes || []).join(', '),
+          stylePresetsText: (cfg.stylePresets || []).join(', '),
+          totalAnalyses: cfg.totalAnalyses || 0,
+          lastAnalyzedAt: cfg.lastAnalyzedAt || null,
+          recentLogs: Array.isArray(cfg.recentLogs) ? cfg.recentLogs : []
+        });
+      }
+    } catch (err) {
+      flash('❌ ' + getApiErrorText(err), 'error');
+    } finally {
+      setRoomConfigLoading(false);
+    }
+  };
+
+  const handleSaveRoomConfig = async (e) => {
+    e.preventDefault();
+    setRoomConfigSaving(true);
+    try {
+      const payload = {
+        isEnabled: roomConfig.isEnabled,
+        allowedCategories: roomConfig.allowedCategories,
+        excludedProductIds: roomConfig.excludedProductIds,
+        maxRecommendations: Number(roomConfig.maxRecommendations) || 4,
+        includeOutOfStock: roomConfig.includeOutOfStock,
+        previewMode: roomConfig.previewMode,
+        customInstructions: roomConfig.customInstructions,
+        roomTypes: roomConfig.roomTypesText.split(',').map(v => v.trim()).filter(Boolean),
+        stylePresets: roomConfig.stylePresetsText.split(',').map(v => v.trim()).filter(Boolean)
+      };
+      const res = await updateAdminRoomStylistConfig(payload);
+      if (res.data?.success) {
+        flash('✅ AI Room Stylist settings saved!');
+        await loadRoomConfig();
+      }
+    } catch (err) {
+      flash('❌ ' + getApiErrorText(err), 'error');
+    } finally {
+      setRoomConfigSaving(false);
+    }
+  };
+
+  const loadAudience = async () => {
+    try {
+      setAudienceLoading(true);
+      const [audRes, statusRes] = await Promise.all([
+        getMarketingAudience(),
+        getEmailStatus().catch(() => null)
+      ]);
+      if (audRes?.data?.success) setAudienceData(audRes.data);
+      if (statusRes?.data?.status) setEmailStatus(statusRes.data.status);
+    } catch (err) {
+      console.error('Audience load error:', err);
+    } finally {
+      setAudienceLoading(false);
+    }
+  };
+
+  const handleSendTestEmail = async (e) => {
+    e.preventDefault();
+    if (!testEmailInput.trim()) return;
+    setTestEmailBusy(true);
+    try {
+      const res = await sendTestEmail({ email: testEmailInput.trim() });
+      flash(`✅ ${res.data?.message || 'Test email sent!'}`);
+    } catch (err) {
+      flash('❌ ' + getApiErrorText(err), 'error');
+    } finally {
+      setTestEmailBusy(false);
+    }
+  };
+
+  const handleSendCampaign = async (e) => {
+    e.preventDefault();
+    setCampaignBusy(true);
+    setCampaignResult(null);
+    try {
+      const res = await sendMarketingCampaign(campaignForm);
+      if (res.data?.success) {
+        const msgText = res.data.message || 'Offer campaign sent!';
+        flash(`✅ ${msgText}`);
+        setCampaignResult({ type: 'success', text: msgText });
+        if (campaignForm.audience !== 'test_email') {
+          setCampaignForm((prev) => ({
+            ...prev,
+            subject: '',
+            headline: '',
+            discountText: '',
+            promoCode: '',
+            message: ''
+          }));
+        }
+      } else {
+        const errMsg = res.data?.message || 'Campaign failed';
+        flash('❌ ' + errMsg, 'error');
+        setCampaignResult({ type: 'error', text: errMsg });
+      }
+    } catch (err) {
+      const errMsg = getApiErrorText(err);
+      flash('❌ ' + errMsg, 'error');
+      setCampaignResult({ type: 'error', text: errMsg });
+    } finally {
+      setCampaignBusy(false);
+    }
+  };
 
   const loadAnalytics = async () => {
     try {
@@ -282,9 +541,22 @@ const AdminPanel = () => {
   };
 
   useEffect(() => {
+    getStoreConfig()
+      .then((res) => {
+        if (res.data?.config) {
+          const pct = hydrateStoreSaleFromServer(res.data.config);
+          setStoreSalePercentState(pct);
+        }
+      })
+      .catch(() => {});
+
     const syncSale = () => setStoreSalePercentState(getStoreSalePercent());
     window.addEventListener('storage', syncSale);
-    return () => window.removeEventListener('storage', syncSale);
+    window.addEventListener('wf_store_sale_updated', syncSale);
+    return () => {
+      window.removeEventListener('storage', syncSale);
+      window.removeEventListener('wf_store_sale_updated', syncSale);
+    };
   }, []);
 
   useEffect(() => {
@@ -636,24 +908,34 @@ const AdminPanel = () => {
   };
 
   // ── User handlers ───────────────────────────────────────
-  const handleRoleChange = async (userId, newRole) => {
-    if (!window.confirm(`Change this user to ${newRole}?`)) return;
+  const handleToggleVerified = async (userId, isVerified) => {
     try {
-      await updateUserRole(userId, { role: newRole });
-      flash('✅ User role updated');
+      await updateUserStatus(userId, { isVerified: !isVerified });
+      flash(`✅ User email marked as ${!isVerified ? 'verified' : 'unverified'}`);
       loadUsers();
     } catch (err) {
-      flash('❌ Failed to update role', 'error');
+      flash('❌ Failed to update verification status', 'error');
     }
   };
 
-  const handleToggleActive = async (userId, isActive) => {
+  const handleToggleBlock = async (userId, isCurrentlyBlocked) => {
     try {
-      await updateUserRole(userId, { isActive: !isActive });
-      flash(`✅ User ${!isActive ? 'activated' : 'deactivated'}`);
+      await updateUserStatus(userId, { isBlocked: !isCurrentlyBlocked });
+      flash(`✅ User ${!isCurrentlyBlocked ? 'blocked' : 'unblocked'}`);
       loadUsers();
     } catch (err) {
-      flash('❌ Failed to update user', 'error');
+      flash('❌ Failed to update user block status', 'error');
+    }
+  };
+
+  const handleDeleteUser = async (targetUser) => {
+    if (!window.confirm(`Permanently delete customer "${targetUser.name}" (${targetUser.email})? This cannot be undone.`)) return;
+    try {
+      await deleteUserByAdmin(targetUser._id);
+      flash(`🗑️ Deleted ${targetUser.email}`);
+      loadUsers();
+    } catch (err) {
+      flash('❌ ' + getApiErrorText(err), 'error');
     }
   };
 
@@ -735,11 +1017,19 @@ const AdminPanel = () => {
       if (isApply && isAll) {
         const normalized = setStoreSalePercent(percent, expiresAt);
         setStoreSalePercentState(normalized);
+        await updateAdminStoreSale({
+          storeSalePercent: normalized,
+          storeSaleExpiresAt: expiresAt ? expiresAt.toISOString() : null
+        });
       }
 
       if (!isApply && isAll) {
         clearStoreSale();
         setStoreSalePercentState(0);
+        await updateAdminStoreSale({
+          storeSalePercent: 0,
+          storeSaleExpiresAt: null
+        });
       }
 
       for (const product of targets) {
@@ -835,8 +1125,8 @@ const AdminPanel = () => {
     <div style={s.page}>
       {/* Sidebar */}
       <div style={s.sidebar}>
-        <h2 style={s.sideTitle}>⚙️ Admin</h2>
-        <p style={s.sideUser}>👤 {user?.name}</p>
+        <h2 style={s.sideTitle}>🛡️ Admin Portal</h2>
+        <p style={s.sideUser}>@{admin?.username || 'admin'}</p>
         <button 
           onClick={() => setShowPasswordModal(true)} 
           style={{...s.sideBtn, fontSize: '13px', padding: '6px 12px', marginBottom: '20px', backgroundColor: 'rgba(255,255,255,0.1)'}}
@@ -847,7 +1137,10 @@ const AdminPanel = () => {
           { id: 'products', label: '🛍️ Products' },
           { id: 'categories', label: '📦 Categories' },
           { id: 'orders', label: '📋 Orders' },
-          { id: 'users', label: '👥 Users' },
+          { id: 'users', label: '👥 Customers' },
+          { id: 'room_stylist', label: '🎨 AI Room Stylist' },
+          { id: 'campaigns', label: '📧 Offer Emails (Brevo)' },
+          { id: 'storage', label: '🗄️ Storage & Coupons' },
           { id: 'analytics', label: '📊 Analytics' },
         ].map(t => (
           <button
@@ -856,9 +1149,20 @@ const AdminPanel = () => {
             onClick={() => { setTab(t.id); setShowProductForm(false); }}
           >{t.label}</button>
         ))}
-        <button style={{ ...s.sideBtn, marginTop: 'auto', color: '#aaa' }} onClick={() => navigate('/')}>
-          ← Back to Store
-        </button>
+        <div style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          <button style={{ ...s.sideBtn, color: '#9ed8cf' }} onClick={() => window.open('/', '_blank', 'noopener,noreferrer')}>
+            ↗ View Storefront
+          </button>
+          <button
+            style={{ ...s.sideBtn, color: '#ffb4ac', backgroundColor: 'rgba(231,76,60,0.15)' }}
+            onClick={() => {
+              logoutAdmin();
+              navigate('/admin/login', { replace: true });
+            }}
+          >
+            🚪 Logout Admin
+          </button>
+        </div>
       </div>
 
       {/* Main Content */}
@@ -1364,7 +1668,7 @@ const AdminPanel = () => {
                             title="Drag to reorder"
                           >
                             <img
-                              src={image.url.startsWith('http') ? image.url : `http://localhost:5000${image.url}`}
+                              src={makeAbsoluteUrl(image.url)}
                               alt={image.alt || 'Product'}
                               style={s.imageThumb}
                             />
@@ -2148,57 +2452,575 @@ const AdminPanel = () => {
           </>
         )}
 
+        {/* ── AI ROOM STYLIST CONTROL TAB ── */}
+        {tab === 'room_stylist' && (
+          <>
+            <h2 style={s.heading}>🎨 AI Room Stylist Control Center</h2>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px', marginBottom: '22px' }}>
+              <div style={{ backgroundColor: '#fff', border: '1px solid #eee', borderRadius: '12px', padding: '16px' }}>
+                <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#666', textTransform: 'uppercase' }}>Feature Status</div>
+                <div style={{ fontSize: '22px', fontWeight: 'bold', color: roomConfig.isEnabled ? '#0e7a6d' : '#e74c3c', marginTop: '6px' }}>
+                  {roomConfig.isEnabled ? '🟢 Active on Store' : '🔴 Paused'}
+                </div>
+              </div>
+              <div style={{ backgroundColor: '#fff', border: '1px solid #eee', borderRadius: '12px', padding: '16px' }}>
+                <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#666', textTransform: 'uppercase' }}>Total Room Analyses</div>
+                <div style={{ fontSize: '26px', fontWeight: 'bold', color: '#1a1a2e', marginTop: '6px' }}>
+                  {roomConfigLoading ? '...' : roomConfig.totalAnalyses}
+                </div>
+              </div>
+              <div style={{ backgroundColor: '#fff', border: '1px solid #eee', borderRadius: '12px', padding: '16px' }}>
+                <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#666', textTransform: 'uppercase' }}>Last Used</div>
+                <div style={{ fontSize: '15px', fontWeight: 'bold', color: '#555', marginTop: '10px' }}>
+                  {roomConfig.lastAnalyzedAt ? new Date(roomConfig.lastAnalyzedAt).toLocaleString() : 'No scans yet'}
+                </div>
+              </div>
+            </div>
+
+            <div style={s.formCard}>
+              <h3 style={{ marginTop: 0, color: '#1a1a2e' }}>Stylist Rules & Catalog Controls</h3>
+              <form onSubmit={handleSaveRoomConfig}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '20px', marginBottom: '18px' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontWeight: 600 }}>
+                    <input
+                      type="checkbox"
+                      checked={roomConfig.isEnabled}
+                      onChange={(e) => setRoomConfig({ ...roomConfig, isEnabled: e.target.checked })}
+                    />
+                    <span>Enable AI Room Stylist for Customers (`/room-stylist`)</span>
+                  </label>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontWeight: 600 }}>
+                    <input
+                      type="checkbox"
+                      checked={roomConfig.includeOutOfStock}
+                      onChange={(e) => setRoomConfig({ ...roomConfig, includeOutOfStock: e.target.checked })}
+                    />
+                    <span>Allow recommending Out-of-Stock products</span>
+                  </label>
+                </div>
+
+                <div style={s.grid2}>
+                  <div>
+                    <label style={s.label}>Max Recommended Products (1–8)</label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="8"
+                      style={s.input}
+                      value={roomConfig.maxRecommendations}
+                      onChange={(e) => setRoomConfig({ ...roomConfig, maxRecommendations: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label style={s.label}>Demo Preview Mode</label>
+                    <select
+                      style={s.input}
+                      value={roomConfig.previewMode}
+                      onChange={(e) => setRoomConfig({ ...roomConfig, previewMode: e.target.value })}
+                    >
+                      <option value="ai_and_moodboard">AI Concept Render + Moodboard Fallback</option>
+                      <option value="moodboard_only">Fast Room Moodboard Overlay Only</option>
+                      <option value="ai_only">AI Preview Image Only</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div style={{ marginBottom: '16px' }}>
+                  <label style={s.label}>Allowed Product Categories (leave all unchecked to allow every category)</label>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', marginTop: '6px' }}>
+                    {categories.map((cat) => {
+                      const checked = roomConfig.allowedCategories.includes(cat._id);
+                      return (
+                        <label key={cat._id} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '6px 12px', borderRadius: '999px', border: '1px solid #ddd', background: checked ? '#e8f7f4' : '#fff', cursor: 'pointer', fontSize: '13px' }}>
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              const next = e.target.checked
+                                ? [...roomConfig.allowedCategories, cat._id]
+                                : roomConfig.allowedCategories.filter((id) => id !== cat._id);
+                              setRoomConfig({ ...roomConfig, allowedCategories: next });
+                            }}
+                          />
+                          <span>{cat.name}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div style={s.grid2}>
+                  <div>
+                    <label style={s.label}>Room Type Options (comma separated)</label>
+                    <input
+                      style={s.input}
+                      value={roomConfig.roomTypesText}
+                      onChange={(e) => setRoomConfig({ ...roomConfig, roomTypesText: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label style={s.label}>Style Preset Options (comma separated)</label>
+                    <input
+                      style={s.input}
+                      value={roomConfig.stylePresetsText}
+                      onChange={(e) => setRoomConfig({ ...roomConfig, stylePresetsText: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                <div style={{ marginBottom: '16px' }}>
+                  <label style={s.label}>Custom Brand Styling Instructions for AI</label>
+                  <textarea
+                    style={{ ...s.input, minHeight: '90px', resize: 'vertical' }}
+                    placeholder="e.g. Prioritize breathable Pakistani cotton bedsheets for bright rooms and blackout velvet curtains for large windows..."
+                    value={roomConfig.customInstructions}
+                    onChange={(e) => setRoomConfig({ ...roomConfig, customInstructions: e.target.value })}
+                  />
+                </div>
+
+                <button type="submit" style={s.saveBtn} disabled={roomConfigSaving}>
+                  {roomConfigSaving ? 'Saving Settings...' : '💾 Save AI Room Stylist Settings'}
+                </button>
+              </form>
+            </div>
+
+            {roomConfig.recentLogs?.length > 0 && (
+              <div style={{ marginTop: '22px' }}>
+                <h3 style={{ color: '#1a1a2e' }}>Recent Customer Room Styling Requests</h3>
+                <div style={s.tableWrap}>
+                  <table style={s.table}>
+                    <thead>
+                      <tr style={s.thead}>
+                        {['Room Type', 'Style', 'AI Provider', 'Recommended Store Products', 'Time'].map(h => (
+                          <th key={h} style={s.th}>{h}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {roomConfig.recentLogs.map((log, idx) => (
+                        <tr key={idx} style={{ backgroundColor: idx % 2 === 0 ? '#fff' : '#fafafa' }}>
+                          <td style={s.td}><b>{log.roomType}</b></td>
+                          <td style={s.td}>{log.stylePreference}</td>
+                          <td style={s.td}>{log.provider}</td>
+                          <td style={s.td}>{(log.recommendedProductNames || []).join(', ') || '—'}</td>
+                          <td style={s.td}>{log.createdAt ? new Date(log.createdAt).toLocaleString() : '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+
+        {/* ── EMAIL CAMPAIGNS TAB (BREVO) ── */}
+        {tab === 'campaigns' && (
+          <>
+            <h2 style={s.heading}>📧 Promotional & Offer Emails (Brevo)</h2>
+
+            {/* Brevo Connection Diagnostics & Test */}
+            <div style={{ ...s.formCard, marginBottom: '20px', borderLeft: `4px solid ${emailStatus?.hasBrevoKey && emailStatus?.senderEmail ? '#0e7a6d' : '#e67e22'}` }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', alignItems: 'center' }}>
+                <div>
+                  <h3 style={{ margin: '0 0 6px', color: '#1a1a2e' }}>Brevo Delivery Diagnostics</h3>
+                  <div style={{ fontSize: '13px', color: '#555' }}>
+                    Provider: <b>{emailStatus?.provider || 'checking...'}</b> • Brevo API Key:{' '}
+                    <b style={{ color: emailStatus?.hasBrevoKey ? '#0e7a6d' : '#e74c3c' }}>
+                      {emailStatus?.hasBrevoKey ? 'Configured' : 'Missing on Render'}
+                    </b>{' '}
+                    • Sender: <b>{emailStatus?.senderEmail || 'Missing BREVO_SENDER_EMAIL'}</b>
+                  </div>
+                </div>
+                <form onSubmit={handleSendTestEmail} style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                  <input
+                    type="email"
+                    placeholder="Test recipient email"
+                    value={testEmailInput}
+                    onChange={(e) => setTestEmailInput(e.target.value)}
+                    style={{ ...s.input, width: '220px' }}
+                    required
+                  />
+                  <button type="submit" style={s.editBtn} disabled={testEmailBusy}>
+                    {testEmailBusy ? 'Testing...' : 'Send Test Email'}
+                  </button>
+                </form>
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '16px', marginBottom: '22px' }}>
+              <div style={{ backgroundColor: '#fff', border: '1px solid #eee', borderRadius: '12px', padding: '16px' }}>
+                <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#666', textTransform: 'uppercase' }}>All Opt-in Customers</div>
+                <div style={{ fontSize: '26px', fontWeight: 'bold', color: '#1a1a2e', marginTop: '6px' }}>
+                  {audienceLoading ? '...' : (audienceData?.counts?.allCustomers || 0)}
+                </div>
+              </div>
+              <div style={{ backgroundColor: '#fff', border: '1px solid #eee', borderRadius: '12px', padding: '16px' }}>
+                <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#666', textTransform: 'uppercase' }}>Verified Customers</div>
+                <div style={{ fontSize: '26px', fontWeight: 'bold', color: '#0e7a6d', marginTop: '6px' }}>
+                  {audienceLoading ? '...' : (audienceData?.counts?.verifiedCustomers || 0)}
+                </div>
+              </div>
+              <div style={{ backgroundColor: '#fff', border: '1px solid #eee', borderRadius: '12px', padding: '16px' }}>
+                <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#666', textTransform: 'uppercase' }}>Newsletter Subscribers</div>
+                <div style={{ fontSize: '26px', fontWeight: 'bold', color: '#b86224', marginTop: '6px' }}>
+                  {audienceLoading ? '...' : (audienceData?.counts?.newsletterSubscribers || 0)}
+                </div>
+              </div>
+            </div>
+
+            <div style={s.formCard}>
+              <h3 style={{ marginTop: 0, color: '#1a1a2e' }}>Compose E-Commerce Offer Campaign</h3>
+              <form onSubmit={handleSendCampaign}>
+                <div style={s.grid2}>
+                  <div>
+                    <label style={s.label}>Target Audience</label>
+                    <select
+                      style={s.input}
+                      value={campaignForm.audience}
+                      onChange={(e) => setCampaignForm({ ...campaignForm, audience: e.target.value })}
+                    >
+                      <option value="all_active">All Active Customers & Subscribers (Recommended)</option>
+                      <option value="verified_customers">Verified Opt-In Customers Only</option>
+                      <option value="newsletter_subscribers">Newsletter Subscribers Only</option>
+                      <option value="manual_emails">Custom Email List (comma separated)</option>
+                      <option value="test_email">Send Single Test Email</option>
+                    </select>
+                  </div>
+                  {campaignForm.audience === 'test_email' ? (
+                    <div>
+                      <label style={s.label}>Test Email Address</label>
+                      <input
+                        type="email"
+                        style={s.input}
+                        placeholder="you@example.com"
+                        value={campaignForm.testEmail}
+                        onChange={(e) => setCampaignForm({ ...campaignForm, testEmail: e.target.value })}
+                        required
+                      />
+                    </div>
+                  ) : campaignForm.audience === 'manual_emails' ? (
+                    <div>
+                      <label style={s.label}>Recipient Emails (comma separated)</label>
+                      <input
+                        type="text"
+                        style={s.input}
+                        placeholder="a@example.com, b@example.com"
+                        value={campaignForm.manualEmails}
+                        onChange={(e) => setCampaignForm({ ...campaignForm, manualEmails: e.target.value })}
+                        required
+                      />
+                    </div>
+                  ) : (
+                    <div>
+                      <label style={s.label}>Discount Badge (optional)</label>
+                      <input
+                        style={s.input}
+                        placeholder="e.g. FLAT 20% OFF THIS WEEKEND"
+                        value={campaignForm.discountText}
+                        onChange={(e) => setCampaignForm({ ...campaignForm, discountText: e.target.value })}
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <div style={s.grid2}>
+                  <div>
+                    <label style={s.label}>Email Subject *</label>
+                    <input
+                      style={s.input}
+                      placeholder="e.g. Eid Luxury Bedding Sale — Up to 20% Off!"
+                      value={campaignForm.subject}
+                      onChange={(e) => setCampaignForm({ ...campaignForm, subject: e.target.value })}
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label style={s.label}>Banner Headline</label>
+                    <input
+                      style={s.input}
+                      placeholder="e.g. Refresh Your Bedroom for Less"
+                      value={campaignForm.headline}
+                      onChange={(e) => setCampaignForm({ ...campaignForm, headline: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                <div style={s.grid2}>
+                  <div>
+                    <label style={s.label}>Promo / Coupon Code (optional)</label>
+                    <input
+                      style={s.input}
+                      placeholder="e.g. BEDDING20"
+                      value={campaignForm.promoCode}
+                      onChange={(e) => setCampaignForm({ ...campaignForm, promoCode: e.target.value.toUpperCase() })}
+                    />
+                  </div>
+                  <div>
+                    <label style={s.label}>Button Link Path</label>
+                    <input
+                      style={s.input}
+                      placeholder="/products"
+                      value={campaignForm.ctaPath}
+                      onChange={(e) => setCampaignForm({ ...campaignForm, ctaPath: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                <div style={{ marginBottom: '16px' }}>
+                  <label style={s.label}>Offer Message *</label>
+                  <textarea
+                    style={{ ...s.input, minHeight: '120px', resize: 'vertical' }}
+                    placeholder="Write your promotional announcement, featured collection highlights, and offer validity..."
+                    value={campaignForm.message}
+                    onChange={(e) => setCampaignForm({ ...campaignForm, message: e.target.value })}
+                    required
+                  />
+                </div>
+
+                {campaignResult && (
+                  <div style={{
+                    padding: '12px 14px',
+                    borderRadius: '10px',
+                    marginBottom: '14px',
+                    fontSize: '13.5px',
+                    fontWeight: 600,
+                    backgroundColor: campaignResult.type === 'success' ? '#e7f7ef' : '#ffe9e7',
+                    color: campaignResult.type === 'success' ? '#0e5a47' : '#842b22',
+                    border: `1px solid ${campaignResult.type === 'success' ? '#b5e4ce' : '#efc5bf'}`
+                  }}>
+                    {campaignResult.text}
+                  </div>
+                )}
+
+                <button type="submit" style={s.saveBtn} disabled={campaignBusy}>
+                  {campaignBusy ? '⏳ Sending Offer Emails...' : '✉️ Send Offer Email via Brevo'}
+                </button>
+              </form>
+            </div>
+
+            {audienceData?.subscribers?.length > 0 && (
+              <div style={{ ...s.formCard, marginTop: '20px' }}>
+                <h3 style={{ marginTop: 0, color: '#1a1a2e' }}>
+                  Current Opted-In Recipient List ({audienceData.subscribers.length})
+                </h3>
+                <p style={{ margin: '0 0 12px', fontSize: '12.5px', color: '#666' }}>
+                  Note: Brevo promotional emails can land in Gmail's <b>Promotions</b> or <b>Spam</b> tab if your sender domain isn't authenticated yet.
+                </p>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', maxHeight: '160px', overflowY: 'auto' }}>
+                  {audienceData.subscribers.map((sub, idx) => (
+                    <span key={`${sub.email}-${idx}`} style={{ padding: '5px 10px', borderRadius: '999px', backgroundColor: '#f3f6f8', border: '1px solid #e1e6ea', fontSize: '12px', color: '#333' }}>
+                      {sub.email}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </>
+        )}
+
+        {/* ── SERVER STORAGE & COUPONS TAB ── */}
+        {tab === 'storage' && (
+          <>
+            <h2 style={s.heading}>🗄️ Server Image Storage & Coupons (MongoDB)</h2>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px', marginBottom: '22px' }}>
+              <div style={{ backgroundColor: '#fff', border: '1px solid #eee', borderRadius: '12px', padding: '16px' }}>
+                <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#666', textTransform: 'uppercase' }}>Images in MongoDB</div>
+                <div style={{ fontSize: '26px', fontWeight: 'bold', color: '#0e7a6d', marginTop: '6px' }}>
+                  {storageStats?.dbImagesCount ?? '...'}
+                </div>
+                <div style={{ fontSize: '12px', color: '#777', marginTop: '4px' }}>
+                  {storageStats ? `${storageStats.dbImagesSizeMb} MB stored persistently` : 'Loading...'}
+                </div>
+              </div>
+              <div style={{ backgroundColor: '#fff', border: '1px solid #eee', borderRadius: '12px', padding: '16px' }}>
+                <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#666', textTransform: 'uppercase' }}>Repo / Disk Uploads</div>
+                <div style={{ fontSize: '26px', fontWeight: 'bold', color: '#1a1a2e', marginTop: '6px' }}>
+                  {storageStats?.diskFilesCount ?? '...'}
+                </div>
+                <div style={{ fontSize: '12px', color: '#777', marginTop: '4px' }}>Auto-synced on startup</div>
+              </div>
+              <div style={{ backgroundColor: '#fff', border: '1px solid #eee', borderRadius: '12px', padding: '16px' }}>
+                <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#666', textTransform: 'uppercase' }}>Cloudinary CDN</div>
+                <div style={{ fontSize: '22px', fontWeight: 'bold', color: storageStats?.cloudinaryEnabled ? '#0e7a6d' : '#b86224', marginTop: '6px' }}>
+                  {storageStats?.cloudinaryEnabled ? 'Connected' : 'MongoDB Active'}
+                </div>
+                <div style={{ fontSize: '12px', color: '#777', marginTop: '4px' }}>
+                  {storageStats?.cloudinaryEnabled ? 'Uploading to Cloudinary' : 'Persisting images in MongoDB'}
+                </div>
+              </div>
+            </div>
+
+            <div style={{ ...s.formCard, marginBottom: '24px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+                <div>
+                  <h3 style={{ margin: '0 0 6px', color: '#1a1a2e' }}>Sync Local Uploads to MongoDB</h3>
+                  <p style={{ margin: 0, fontSize: '13px', color: '#555' }}>
+                    Ensures all images in `backend/uploads/` are stored inside MongoDB so nothing is ever lost on Render restarts.
+                  </p>
+                </div>
+                <button type="button" style={s.saveBtn} onClick={handleMigrateUploads} disabled={migratingUploads}>
+                  {migratingUploads ? 'Syncing to MongoDB...' : '☁️ Sync All Images to MongoDB'}
+                </button>
+              </div>
+            </div>
+
+            <div style={s.formCard}>
+              <h3 style={{ marginTop: 0, color: '#1a1a2e' }}>🎟️ Store Coupon Codes (MongoDB)</h3>
+              <form onSubmit={handleSaveCoupon} style={{ marginBottom: '18px' }}>
+                <div style={s.grid3}>
+                  <div>
+                    <label style={s.label}>Coupon Code *</label>
+                    <input
+                      style={s.input}
+                      placeholder="e.g. EID25"
+                      value={couponForm.code}
+                      onChange={(e) => setCouponForm({ ...couponForm, code: e.target.value.toUpperCase() })}
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label style={s.label}>Discount % (1–90) *</label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="90"
+                      style={s.input}
+                      placeholder="15"
+                      value={couponForm.discountPercent}
+                      onChange={(e) => setCouponForm({ ...couponForm, discountPercent: e.target.value })}
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label style={s.label}>Description</label>
+                    <input
+                      style={s.input}
+                      placeholder="Weekend Bedding Offer"
+                      value={couponForm.description}
+                      onChange={(e) => setCouponForm({ ...couponForm, description: e.target.value })}
+                    />
+                  </div>
+                </div>
+                <button type="submit" style={s.saveBtn} disabled={couponSaving}>
+                  {couponSaving ? 'Saving...' : '+ Save Coupon Code'}
+                </button>
+              </form>
+
+              <div style={s.tableWrap}>
+                <table style={s.table}>
+                  <thead>
+                    <tr style={s.thead}>
+                      {['Code', 'Discount %', 'Description', 'Status', 'Action'].map(h => <th key={h} style={s.th}>{h}</th>)}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {coupons.map((c, idx) => (
+                      <tr key={c._id} style={{ backgroundColor: idx % 2 === 0 ? '#fff' : '#fafafa' }}>
+                        <td style={s.td}><b>{c.code}</b></td>
+                        <td style={s.td}>{c.discountPercent}%</td>
+                        <td style={s.td}>{c.description || '—'}</td>
+                        <td style={s.td}>{c.isActive ? 'Active' : 'Inactive'}</td>
+                        <td style={s.td}>
+                          <button type="button" style={s.delBtn} onClick={() => handleDeleteCoupon(c._id)}>Delete</button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </>
+        )}
+
         {/* ── USERS TAB ── */}
         {tab === 'users' && (
           <>
-            <h2 style={s.heading}>All Users ({users.length})</h2>
+            <div style={s.header}>
+              <div>
+                <h2 style={s.heading}>Registered Customers ({users.length})</h2>
+                <div style={{ fontSize: '12.5px', color: '#666', marginTop: '4px' }}>
+                  Live indicator updates automatically — users with a heartbeat within the last 5 seconds show as <b>Active</b>.
+                </div>
+              </div>
+              <button type="button" style={s.editBtn} onClick={() => { loadUsers(); setNowMs(Date.now()); }}>
+                🔄 Refresh Now
+              </button>
+            </div>
             <div style={s.tableWrap}>
               <table style={s.table}>
                 <thead>
                   <tr style={s.thead}>
-                    {['Name', 'Email', 'Phone', 'Role', 'Joined', 'Status', 'Actions'].map(h => (
+                    {['Name', 'Email', 'Phone', 'Live Status (5s)', 'Account', 'Email Verified', 'Offers Opt-In', 'Joined', 'Actions'].map(h => (
                       <th key={h} style={s.th}>{h}</th>
                     ))}
                   </tr>
                 </thead>
                 <tbody>
-                  {users.map((u, i) => (
-                    <tr key={u._id} style={{ backgroundColor: i % 2 === 0 ? 'white' : '#fafafa', opacity: u.isActive === false ? 0.5 : 1 }}>
-                      <td style={s.td}><b>{u.name}</b></td>
-                      <td style={s.td}>{u.email}</td>
-                      <td style={s.td}>{u.phone || '—'}</td>
-                      <td style={s.td}>
-                        <span style={{ backgroundColor: u.role === 'admin' ? '#ffd700' : '#e0e0e0', color: u.role === 'admin' ? '#333' : '#555', padding: '3px 10px', borderRadius: '12px', fontSize: '12px', fontWeight: 'bold' }}>
-                          {u.role}
-                        </span>
-                      </td>
-                      <td style={s.td}>{new Date(u.createdAt).toLocaleDateString()}</td>
-                      <td style={s.td}>
-                        <span style={{ color: u.isActive === false ? '#e74c3c' : '#2ecc71', fontWeight: 'bold', fontSize: '13px' }}>
-                          {u.isActive === false ? 'Inactive' : 'Active'}
-                        </span>
-                      </td>
-                      <td style={s.td}>
-                        {u._id !== user._id && (
-                          <>
+                  {users.map((u, i) => {
+                    const isBlocked = Boolean(u.isBlocked || u.isActive === false);
+                    const lastSeenMs = u.lastSeen ? new Date(u.lastSeen).getTime() : 0;
+                    const isLiveOnline = !isBlocked && lastSeenMs > 0 && (nowMs - lastSeenMs <= 5000);
+
+                    return (
+                      <tr key={u._id} style={{ backgroundColor: i % 2 === 0 ? 'white' : '#fafafa', opacity: isBlocked ? 0.65 : 1 }}>
+                        <td style={s.td}><b>{u.name}</b></td>
+                        <td style={s.td}>{u.email}</td>
+                        <td style={s.td}>{u.phone || '—'}</td>
+                        <td style={s.td}>
+                          <span style={{
+                            display: 'inline-flex', alignItems: 'center', gap: '6px',
+                            padding: '4px 10px', borderRadius: '999px', fontSize: '12px', fontWeight: 'bold',
+                            backgroundColor: isLiveOnline ? '#e6f7ee' : '#f1f3f5',
+                            color: isLiveOnline ? '#0d6e42' : '#6c757d'
+                          }}>
+                            <span>{isLiveOnline ? '🟢' : '⚫'}</span>
+                            <span>{isLiveOnline ? 'Active (Live)' : 'Offline'}</span>
+                          </span>
+                        </td>
+                        <td style={s.td}>
+                          <span style={{
+                            padding: '3px 10px', borderRadius: '12px', fontSize: '12px', fontWeight: 'bold',
+                            backgroundColor: isBlocked ? '#f8d7da' : '#e8f5e9',
+                            color: isBlocked ? '#721c24' : '#1b5e20'
+                          }}>
+                            {isBlocked ? 'Blocked' : 'Allowed'}
+                          </span>
+                        </td>
+                        <td style={s.td}>
+                          <span style={{ backgroundColor: u.isVerified ? '#d4edda' : '#fff3cd', color: u.isVerified ? '#155724' : '#856404', padding: '3px 10px', borderRadius: '12px', fontSize: '12px', fontWeight: 'bold' }}>
+                            {u.isVerified ? 'Verified' : 'Unverified'}
+                          </span>
+                        </td>
+                        <td style={s.td}>{u.marketingOptIn !== false ? 'Yes' : 'No'}</td>
+                        <td style={s.td}>{new Date(u.createdAt).toLocaleDateString()}</td>
+                        <td style={s.td}>
+                          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                             <button
-                              style={{ ...s.editBtn, marginRight: '6px' }}
-                              onClick={() => handleRoleChange(u._id, u.role === 'admin' ? 'user' : 'admin')}
+                              style={s.editBtn}
+                              onClick={() => handleToggleVerified(u._id, Boolean(u.isVerified))}
                             >
-                              {u.role === 'admin' ? '↓ Demote' : '↑ Make Admin'}
+                              {u.isVerified ? 'Unverify' : '✓ Verify'}
                             </button>
                             <button
-                              style={u.isActive === false ? s.editBtn : s.delBtn}
-                              onClick={() => handleToggleActive(u._id, u.isActive)}
+                              style={isBlocked ? s.editBtn : s.delBtn}
+                              onClick={() => handleToggleBlock(u._id, isBlocked)}
                             >
-                              {u.isActive === false ? '✓ Activate' : '✗ Block'}
+                              {isBlocked ? '✓ Unblock' : '🚫 Block'}
                             </button>
-                          </>
-                        )}
-                        {u._id === user._id && <span style={{ color: '#aaa', fontSize: '12px' }}>You</span>}
-                      </td>
-                    </tr>
-                  ))}
+                            <button
+                              style={{ ...s.delBtn, backgroundColor: '#c0392b', color: '#fff' }}
+                              onClick={() => handleDeleteUser(u)}
+                            >
+                              🗑️ Delete
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -2235,14 +3057,14 @@ const AdminPanel = () => {
                 </button>
               </div>
               <div style={{ position: 'relative' }}>
-                <label style={s.label}>New Password</label>
+                <label style={s.label}>New Password (min 8 chars, upper+lower+number/symbol)</label>
                 <input
                   type={showPasswords ? "text" : "password"}
                   style={{ ...s.input, paddingRight: '40px' }}
                   value={passwordData.newPassword}
                   onChange={(e) => setPasswordData({...passwordData, newPassword: e.target.value})}
                   required
-                  minLength="6"
+                  minLength="8"
                 />
                 <button
                   type="button"
@@ -2325,6 +3147,10 @@ const s = {
   bulkClearSelectedBtn: { backgroundColor: '#fff3cd', color: '#856404', border: '1px solid #f0db93', padding: '10px 14px', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold', fontSize: '12px' },
   bulkClearAllBtn: { backgroundColor: '#f8d7da', color: '#721c24', border: '1px solid #eab7be', padding: '10px 14px', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold', fontSize: '12px' },
   form: { backgroundColor: 'white', padding: '24px', borderRadius: '12px', marginBottom: '24px', boxShadow: '0 2px 8px rgba(0,0,0,0.06)' },
+  formCard: { backgroundColor: 'white', padding: '24px', borderRadius: '12px', marginBottom: '20px', boxShadow: '0 2px 8px rgba(0,0,0,0.06)', border: '1px solid #ececec' },
+  grid2: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px', marginBottom: '16px' },
+  grid3: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '16px', marginBottom: '16px' },
+  saveBtn: { background: 'linear-gradient(135deg, #0e7a6d, #115e54)', color: '#ffffff', border: 'none', padding: '12px 24px', borderRadius: '10px', cursor: 'pointer', fontWeight: 700, fontSize: '14px', boxShadow: '0 8px 20px rgba(14, 122, 109, 0.25)', display: 'inline-flex', alignItems: 'center', gap: '8px' },
   formTitle: { fontSize: '18px', color: '#1a1a2e', marginTop: 0, marginBottom: '16px' },
   topSubmitRow: { display: 'flex', justifyContent: 'flex-end', marginBottom: '12px' },
   topSubmitBtn: { backgroundColor: '#1a1a2e', color: 'white', border: 'none', padding: '10px 20px', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold', fontSize: '13px' },

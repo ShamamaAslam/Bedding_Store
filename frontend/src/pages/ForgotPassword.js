@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import axios from 'axios';
+import { forgotPassword } from '../services/api';
 
 const ForgotPassword = () => {
   const [email, setEmail] = useState('');
@@ -15,7 +15,7 @@ const ForgotPassword = () => {
     setError('');
 
     try {
-      const { data } = await axios.post('http://localhost:5000/api/auth/forgotpassword', { email });
+      const { data } = await forgotPassword({ email });
       setMessage(data.message || 'Email sent successfully. Please check your inbox.');
     } catch (err) {
       setError(err.response?.data?.message || 'Failed to send email. Please try again.');

@@ -6,9 +6,7 @@ import { getRecentlyViewedProducts, trackSearchKeyword } from '../utils/behavior
 import { getProductImage } from '../utils/productImage';
 import { getEffectivePrice } from '../utils/pricing';
 
-const CART_UPDATED_AT_KEY = 'wf_cart_updated_at';
 const SESSION_ID_KEY = 'wf_ai_session_id';
-const COUPON_KEY = 'wf_applied_coupon';
 const DEFAULT_CHAT_WIDTH = 430;
 const DEFAULT_CHAT_HEIGHT = 720;
 const MIN_CHAT_WIDTH = 240;
@@ -121,7 +119,7 @@ const ChatAssistant = () => {
     }
   ]);
 
-  const { cartItems, addToCart, removeFromCart } = useCart();
+  const { cartItems, addToCart, removeFromCart, applyCoupon, cartUpdatedAt } = useCart();
   const sessionId = useMemo(() => getSessionId(), []);
 
   useEffect(() => {
@@ -255,7 +253,7 @@ const ChatAssistant = () => {
         sessionId,
         cartItems,
         recentlyViewed: getRecentlyViewedProducts(),
-        lastCartActivityAt: localStorage.getItem(CART_UPDATED_AT_KEY)
+        lastCartActivityAt: cartUpdatedAt
       };
 
       const res = await assistantChat(payload);
@@ -266,10 +264,7 @@ const ChatAssistant = () => {
       }
 
       if (data.coupon) {
-        localStorage.setItem(COUPON_KEY, JSON.stringify({
-          ...data.coupon,
-          appliedAt: new Date().toISOString()
-        }));
+        applyCoupon(data.coupon);
       }
 
       setMessages((prev) => [

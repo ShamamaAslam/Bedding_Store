@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const Product = require('../Models/Products');
 const Category = require('../Models/Categories');
+const { persistUploadedFile } = require('../Utils/imageStorage');
 
 const parseArrayField = (value, { preserveEmpty = false } = {}) => {
   if (Array.isArray(value)) {
@@ -132,7 +133,7 @@ const parseImageEntriesField = (value) => {
     .filter(Boolean);
 };
 
-const buildProductPayload = (req, { forUpdate = false } = {}) => {
+const buildProductPayload = async (req, { forUpdate = false } = {}) => {
   const body = req.body || {};
   const payload = {};
 
@@ -206,14 +207,20 @@ const buildProductPayload = (req, { forUpdate = false } = {}) => {
 
   if (uploadedFiles.length > 0) {
     const altText = payload.name || (typeof body.name === 'string' ? body.name.trim() : '') || 'Product image';
-    const uploadedImageEntries = uploadedFiles.map((file, index) => {
-      const variantColor = imageColorVariants[index] || '';
-      return {
-        url: `/uploads/${file.filename}`,
-        alt: altText,
-        ...(variantColor ? { color: variantColor } : {})
-      };
-    });
+    const uploadedUrls = await Promise.all(
+      uploadedFiles.map((file) => persistUploadedFile(file, 'wf-bedding-products'))
+    );
+    const uploadedImageEntries = uploadedUrls
+      .map((url, index) => {
+        if (!url) return null;
+        const variantColor = imageColorVariants[index] || '';
+        return {
+          url,
+          alt: altText,
+          ...(variantColor ? { color: variantColor } : {})
+        };
+      })
+      .filter(Boolean);
 
     if (Array.isArray(existingImages)) {
       payload.images = [...existingImages, ...uploadedImageEntries];
@@ -331,7 +338,7 @@ const getProduct = async (req, res) => {
 
 const createProduct = async (req, res) => {
   try {
-    const payload = buildProductPayload(req);
+    const payload = await buildProductPayload(req);
 
     if (payload.category && !mongoose.Types.ObjectId.isValid(payload.category)) {
       return res.status(400).json({ success: false, error: 'Invalid category selected' });
@@ -368,7 +375,7 @@ const createProduct = async (req, res) => {
 
 const updateProduct = async (req, res) => {
   try {
-    const payload = buildProductPayload(req, { forUpdate: true });
+    const payload = await buildProductPayload(req, { forUpdate: true });
     const shouldUnsetDiscountPrice = payload.discountPrice === undefined && Object.prototype.hasOwnProperty.call(req.body || {}, 'discountPrice');
 
     if (payload.category && !mongoose.Types.ObjectId.isValid(payload.category)) {

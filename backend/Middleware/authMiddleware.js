@@ -24,6 +24,13 @@ const protect = async (req, res, next) => {
         });
       }
 
+      if (req.user.isBlocked || req.user.isActive === false) {
+        return res.status(403).json({
+          success: false,
+          message: 'Your account has been blocked by the administrator.'
+        });
+      }
+
       next();
     } catch (error) {
       console.error('Auth middleware error:', error);
