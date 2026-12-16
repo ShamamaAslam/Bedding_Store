@@ -1,7 +1,8 @@
-// Server v6 — Suppress bulleted lists in product AI greeting
+// Server v7 — gzip compression + cache headers for performance
 const express = require('express');
 const mongoose = require('mongoose');
 const cors = require('cors');
+const compression = require('compression');
 const fs = require('fs');
 const path = require('path');
 require('dotenv').config();
@@ -14,6 +15,7 @@ const paymentRoutes = require('./Routes/PaymentRoutes');
 const assistantRoutes = require('./Routes/AssistantRoutes');
 const analyticsRoutes = require('./Routes/AnalyticsRoutes');
 const contactRoutes = require('./Routes/ContactRoutes');
+const whatsappRoutes = require('./Routes/WhatsappRoutes');
 
 const app = express();
 const uploadsDir = path.join(__dirname, 'uploads');
@@ -46,9 +48,21 @@ app.use(cors({
   },
   credentials: true
 }));
+// Gzip compress all API responses (reduces sizes ~70%)
+app.use(compression());
 app.use(express.json());
-app.use('/uploads', express.static(uploadsDir));
+// Cache uploaded product images for 30 days in browsers
+app.use('/uploads', express.static(uploadsDir, {
+  maxAge: '30d',
+  immutable: true
+}));
 
+// WAHA signs the original JSON bytes, so this route must run before express.json().
+app.use(
+  '/api/whatsapp/webhook',
+  express.raw({ type: 'application/json', limit: '1mb' }),
+  whatsappRoutes
+);
 app.use('/api/auth', authRoutes);
 app.use('/api/categories', categoryRoutes);
 app.use('/api/products', productRoutes);

@@ -187,6 +187,8 @@ const Home = () => {
                 <img
                   src={getResolvedCategoryImage(cat) || categoryImages[cat._id] || getCategoryImage(cat.name)}
                   alt={cat.name}
+                  loading="lazy"
+                  decoding="async"
                   style={styles.catImage}
                   onError={(event) => {
                     event.currentTarget.src = getCategoryImage(cat.name);
@@ -222,7 +224,7 @@ const Home = () => {
               <div style={styles.productImg}>
                 {!product._isFallback && getProductImage(product) ? (
                   <div style={styles.zoomWrap} className="zoom-image-wrap">
-                    <img src={getProductImage(product)} alt={product.name} style={styles.productImageTag} className="zoom-target" />
+                    <img src={getProductImage(product)} alt={product.name} loading="lazy" decoding="async" style={styles.productImageTag} className="zoom-target" />
                     <span style={styles.zoomPlus} className="zoom-plus-icon">+</span>
                     <span className="zoom-caption">{product.name}</span>
                   </div>
@@ -282,7 +284,7 @@ const Home = () => {
                 <div style={styles.productImg}>
                   {getProductImage(product) ? (
                     <div style={styles.zoomWrap} className="zoom-image-wrap">
-                      <img src={getProductImage(product)} alt={product.name} style={styles.productImageTag} className="zoom-target" />
+                      <img src={getProductImage(product)} alt={product.name} loading="lazy" decoding="async" style={styles.productImageTag} className="zoom-target" />
                     </div>
                   ) : (
                     getCatIcon(product.category?.name)
@@ -344,10 +346,10 @@ const getCategoryImage = (name) => {
     'prayer mats': `${publicUrl}/images/71.webp`,
     bedsheets: `${publicUrl}/images/final_no_crop_perfect.webp`,
     'blankets and quilts': `${publicUrl}/images/Blanket.webp`,
-    curtains: `${publicUrl}/images/collectionpage-brand-tuiss-curtains.jpg`,
-    'sofa covers': `${publicUrl}/images/images.jpg`,
-    'pillows and cushions': `${publicUrl}/images/embroidered-cushion-cover-2450762_1024x1024.jpg`,
-    comforters: `${publicUrl}/images/white%20comforter.jpg`
+    curtains: `${publicUrl}/images/collectionpage-brand-tuiss-curtains.webp`,
+    'sofa covers': `${publicUrl}/images/images.webp`,
+    'pillows and cushions': `${publicUrl}/images/embroidered-cushion-cover-2450762_1024x1024.webp`,
+    comforters: `${publicUrl}/images/white%20comforter.webp`
   };
 
   return images[normalizeCategoryName(name)] || `${publicUrl}/images/hero1.webp`;

@@ -67,7 +67,7 @@ Add these in Render for the `backend` service.
 
 | Variable | Example Value | Purpose |
 | --- | --- | --- |
-| `MONGO_URI` | `mongodb+srv://user:pass@cluster.mongodb.net/dbname` | MongoDB Atlas connection string |
+| `MONGO_URI` | `mongodb+srv://<username>:<password>@<cluster>/<database>` | MongoDB Atlas connection string |
 | `JWT_SECRET` | `your-strong-secret` | JWT signing secret |
 | `FRONTEND_URL` | `https://your-vercel-app.vercel.app` | Allowed CORS origin for the deployed frontend |
 | `STRIPE_SECRET_KEY` | `sk_test_...` | Stripe secret key for backend payment APIs |

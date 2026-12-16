@@ -35,18 +35,15 @@ const ANIMATION_DURATION = 1.2;
 const slideVariants = {
   enter: () => ({
     opacity: 0,
-    x: '8%',
-    scale: 1.2
+    x: '4%'
   }),
   center: {
     opacity: 1,
-    x: 0,
-    scale: 1
+    x: 0
   },
   exit: () => ({
     opacity: 0,
-    x: '-8%',
-    scale: 1.05
+    x: '-4%'
   })
 };
 
@@ -125,16 +122,26 @@ const HeroSlider = ({
             initial="enter"
             animate="center"
             exit="exit"
-            transition={{ duration: ANIMATION_DURATION, ease: [0.24, 0.2, 0.2, 1           ] }}
-            className="absolute inset-0 will-change-transform"
-            style={{
-              backgroundImage: `url(${currentSlide.image})`,
-              backgroundSize: 'cover',
-              backgroundPosition: 'center',
-              backgroundRepeat: 'no-repeat'
-            }}
+            transition={{ duration: ANIMATION_DURATION, ease: [0.24, 0.2, 0.2, 1] }}
+            className="absolute inset-0 will-change-opacity"
             aria-label={currentSlide.alt}
           >
+            {/* Use a real <img> so the browser preload hint in <head> is honoured for LCP */}
+            <img
+              src={currentSlide.image}
+              alt={currentSlide.alt}
+              fetchpriority={activeIndex === 0 ? 'high' : 'auto'}
+              loading={activeIndex === 0 ? 'eager' : 'lazy'}
+              decoding={activeIndex === 0 ? 'sync' : 'async'}
+              style={{
+                position: 'absolute',
+                inset: 0,
+                width: '100%',
+                height: '100%',
+                objectFit: 'cover',
+                objectPosition: 'center'
+              }}
+            />
             <div className="absolute inset-0 bg-black/30" />
             <div className="absolute inset-0 bg-gradient-to-r from-black/55 via-black/20 to-black/60" />
           </motion.div>

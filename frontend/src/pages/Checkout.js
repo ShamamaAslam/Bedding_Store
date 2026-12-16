@@ -63,6 +63,7 @@ const CheckoutForm = () => {
     fullName: user?.name || '',
     street: '', city: '', state: '', pincode: '',
     phone: user?.phone || '',
+    whatsappOptIn: false,
     paymentMethod: 'COD',
     notes: ''
   });
@@ -137,6 +138,7 @@ const CheckoutForm = () => {
         pincode: formData.pincode,
         phone: formData.phone
       },
+      whatsappOptIn: formData.whatsappOptIn,
       paymentMethod: formData.paymentMethod,
       marketingSource: getStoredMarketingSource(),
       checkoutSessionId: getBehaviorSessionId(),
@@ -281,6 +283,16 @@ const CheckoutForm = () => {
             </div>
           </div>
 
+          <label style={styles.whatsappOptIn}>
+            <input
+              type="checkbox"
+              name="whatsappOptIn"
+              checked={formData.whatsappOptIn}
+              onChange={(e) => setFormData({ ...formData, whatsappOptIn: e.target.checked })}
+            />
+            Send me order confirmations and status updates on WhatsApp.
+          </label>
+
           <h2 style={{ ...styles.sectionTitle, marginTop: '28px' }}>Payment Method</h2>
 
           <div style={styles.paymentOptions} className="responsive-form-row">
@@ -405,6 +417,7 @@ const styles = {
   label: { display: 'block', fontWeight: 'bold', color: '#555', marginBottom: '6px', fontSize: '14px' },
   input: { width: '100%', padding: '10px 12px', border: '1px solid #ddd', borderRadius: '6px', fontSize: '14px', fontFamily: 'inherit', boxSizing: 'border-box' },
   row: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' },
+  whatsappOptIn: { display: 'flex', alignItems: 'center', gap: '8px', margin: '4px 0 20px', color: '#555', fontSize: '14px' },
   paymentOptions: { display: 'flex', gap: '12px', marginBottom: '20px', flexWrap: 'wrap' },
   radioLabel: { display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', padding: '12px 20px', border: '2px solid #ddd', borderRadius: '10px', fontSize: '15px', flex: 1, minWidth: '160px' },
   radioActive: { border: '2px solid #e94560', backgroundColor: '#fff5f6' },

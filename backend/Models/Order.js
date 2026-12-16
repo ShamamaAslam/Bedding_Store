@@ -33,6 +33,10 @@ const orderSchema = new mongoose.Schema({
     country: { type: String, default: 'Pakistan' },
     phone: String
   },
+  whatsappOptIn: {
+    type: Boolean,
+    default: false
+  },
   paymentMethod: {
     type: String,
     enum: ['COD', 'Card', 'UPI'],
