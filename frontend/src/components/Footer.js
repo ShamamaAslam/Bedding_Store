@@ -34,7 +34,7 @@ const Footer = () => {
           <div style={styles.column}>
             <div style={styles.brandSection}>
               <div style={styles.brandLogoSmall}>
-                <img src={`${publicUrl}/brand-logo.png`} alt="Wajahat Fabrics" style={styles.logoImg} />
+                <img src={`${publicUrl}/brand-logo.png`} alt="Wajahat Fabrics" className="brand-logo-mark" style={styles.logoImg} />
               </div>
               <div>
                 <h3 style={styles.brandName}>Wajahat Fabrics</h3>

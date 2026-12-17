@@ -133,6 +133,7 @@ const HeroSlider = ({
               fetchpriority={activeIndex === 0 ? 'high' : 'auto'}
               loading={activeIndex === 0 ? 'eager' : 'lazy'}
               decoding={activeIndex === 0 ? 'sync' : 'async'}
+              className="hero-image-drift"
               style={{
                 position: 'absolute',
                 inset: 0,

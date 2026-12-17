@@ -132,7 +132,7 @@ function AppContent() {
           <div style={introStyles.glowB} />
           <div style={introStyles.panel}>
             <div style={introStyles.logoShell}>
-              <img src={`${publicUrl}/brand-logo.png`} alt="Wajahat Fabrics" style={introStyles.logo} />
+              <img src={`${publicUrl}/brand-logo.png`} alt="Wajahat Fabrics" className="brand-logo-mark" style={introStyles.logo} />
             </div>
             <div style={introStyles.textBlock}>
               <div style={introStyles.kicker}>Luxury Bedding & Home Textiles</div>
