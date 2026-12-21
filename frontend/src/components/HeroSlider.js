@@ -30,7 +30,7 @@ const DEFAULT_SLIDES = [
 ];
 
 const AUTO_SLIDE_MS = 4000;
-const ANIMATION_DURATION = 0.4;
+const ANIMATION_DURATION = 0.8;
 
 const slideVariants = {
   enter: () => ({
