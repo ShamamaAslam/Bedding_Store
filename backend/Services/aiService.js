@@ -13,15 +13,23 @@ const getGroqClient = () => {
   return new Groq({ apiKey: key });
 };
 
-// Active Gemini models ordered by priority
+// Active Gemini models ordered by speed & reliability (free tier)
 const GEMINI_MODELS_BY_PRIORITY = [
   ...(process.env.GEMINI_MODEL ? [process.env.GEMINI_MODEL.trim()] : []),
-  'gemini-3.8-flash',
+  'gemini-3-flash-preview',
   'gemini-2.5-flash',
-  'gemini-3.5-flash',
-  'gemini-3.5-flash-lite',
-  'gemini-3.6-flash'
+  'gemini-3.5-flash-lite'
 ];
+
+const AI_CALL_TIMEOUT_MS = 12000;
+
+const withTimeout = (promise, ms = AI_CALL_TIMEOUT_MS, label = 'AI request') =>
+  Promise.race([
+    promise,
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms)
+    )
+  ]);
 
 // Active Groq models ordered by tool-calling & reasoning capability (Dec 2026)
 const GROQ_MODELS_BY_PRIORITY = [
@@ -137,7 +145,8 @@ const normalizeMessages = (messages = []) =>
       role: m?.role === 'user' ? 'user' : 'assistant',
       content: String(m?.content || m?.text || '').trim()
     }))
-    .filter((m) => Boolean(m.content));
+    .filter((m) => Boolean(m.content))
+    .slice(-10);
 
 const runToolCall = async (name, args, dbFunctions, state) => {
   try {
@@ -194,34 +203,48 @@ const executeGeminiAgent = async ({ messages, dbFunctions }) => {
       const model = genAI.getGenerativeModel({
         model: modelName,
         tools: geminiTools,
-        systemInstruction: SYSTEM_PROMPT
+        systemInstruction: SYSTEM_PROMPT,
+        generationConfig: {
+          maxOutputTokens: 512,
+          temperature: 0.5
+        }
       });
 
-      const history = cleanMessages.slice(0, -1).map((m) => ({
+      const contents = cleanMessages.map((m) => ({
         role: m.role === 'user' ? 'user' : 'model',
         parts: [{ text: m.content }]
       }));
 
-      while (history.length > 0 && history[0].role !== 'user') {
-        history.shift();
+      while (contents.length > 0 && contents[0].role !== 'user') {
+        contents.shift();
       }
 
-      const chat = model.startChat({ history });
       const state = {
         productsToRender: [],
         recommendationsToRender: null,
         orderToRender: null
       };
 
-      const currentMessage = cleanMessages[cleanMessages.length - 1].content;
-      let nextInput = [{ text: currentMessage }];
-
       for (let loopCount = 0; loopCount < 3; loopCount++) {
-        const result = await chat.sendMessage(nextInput);
+        const result = await withTimeout(
+          model.generateContent({ contents }),
+          AI_CALL_TIMEOUT_MS,
+          `Gemini (${modelName})`
+        );
         const response = result.response;
         const functionCalls = typeof response.functionCalls === 'function' ? response.functionCalls() : null;
 
         if (functionCalls && functionCalls.length > 0) {
+          const candidateContent = response.candidates?.[0]?.content;
+          if (candidateContent) {
+            contents.push(candidateContent);
+          } else {
+            contents.push({
+              role: 'model',
+              parts: functionCalls.map((call) => ({ functionCall: { name: call.name, args: call.args } }))
+            });
+          }
+
           const toolResponsesParts = [];
           for (const call of functionCalls) {
             const toolResult = await runToolCall(call.name, call.args, dbFunctions, state);
@@ -229,7 +252,9 @@ const executeGeminiAgent = async ({ messages, dbFunctions }) => {
               functionResponse: { name: call.name, response: toolResult }
             });
           }
-          nextInput = toolResponsesParts;
+
+          // Gemini v1beta generateContent expects role 'user' (not 'function') for functionResponse turns
+          contents.push({ role: 'user', parts: toolResponsesParts });
         } else {
           return {
             reply: response.text(),
@@ -332,6 +357,7 @@ const executeGroqAgent = async ({ messages, dbFunctions }) => {
     } catch (err) {
       console.warn(`Groq agent (${modelName}) failed:`, err.message);
       lastError = err;
+      if (err.status === 401 || /invalid_api_key|invalid api key/i.test(err.message || '')) break;
     }
   }
 
@@ -371,6 +397,7 @@ const executeGroqChat = async ({ messages }) => {
       return completion.choices[0]?.message?.content || 'I could not generate a response. Please try again.';
     } catch (err) {
       lastErr = err;
+      if (err.status === 401 || /invalid_api_key|invalid api key/i.test(err.message || '')) break;
     }
   }
 
@@ -393,9 +420,17 @@ const executeSimpleChat = async ({ messages }) => {
   if (genAI) {
     for (const modelName of GEMINI_MODELS_BY_PRIORITY) {
       try {
-        const model = genAI.getGenerativeModel({ model: modelName, systemInstruction: SYSTEM_PROMPT });
+        const model = genAI.getGenerativeModel({
+          model: modelName,
+          systemInstruction: SYSTEM_PROMPT,
+          generationConfig: { maxOutputTokens: 512, temperature: 0.6 }
+        });
         const chat = model.startChat({ history });
-        const result = await chat.sendMessage([{ text: currentMessage }]);
+        const result = await withTimeout(
+          chat.sendMessage([{ text: currentMessage }]),
+          AI_CALL_TIMEOUT_MS,
+          `Gemini simple (${modelName})`
+        );
         return result.response.text();
       } catch (err) {
         console.warn(`Simple chat: Gemini ${modelName} failed:`, err.message);

@@ -33,57 +33,73 @@ const serializeProducts = (products = []) =>
     stock: p.stock
   }));
 
+const escapeRegex = (str = '') => String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 const dbFunctions = {
   searchProducts: async ({ keyword, category, minPrice, maxPrice, color }) => {
     const query = { isActive: true };
+    const andClauses = [];
 
+    let matchedCategoryName = '';
     if (category) {
-      const catMatch = await Category.findOne({ name: { $regex: new RegExp(category, 'i') } }).lean();
+      const catMatch = await Category.findOne({ name: { $regex: new RegExp(escapeRegex(category), 'i') } }).lean();
       if (catMatch) {
         query.category = catMatch._id;
+        matchedCategoryName = catMatch.name.toLowerCase();
       }
     }
 
     if (keyword) {
-      // Split keyword into individual words, strip trailing 's' (plural)
-      const words = keyword.toLowerCase()
+      // Split keyword into individual words, strip trailing 's' (plural) and matched category words
+      const stopWords = new Set(['and', 'for', 'the', 'with', 'under', 'below', 'above', 'pkr', 'all', 'any', 'show']);
+      if (matchedCategoryName) {
+        matchedCategoryName
+          .split(/\s+/)
+          .map((w) => w.replace(/s\b/g, '').trim())
+          .filter((w) => w.length > 2)
+          .forEach((w) => stopWords.add(w));
+      }
+
+      const words = String(keyword)
+        .toLowerCase()
         .replace(/s\b/g, '')
         .split(/\s+/)
-        .filter(w => w.length > 2 && w !== 'and' && w !== 'for' && w !== 'the');
+        .filter((w) => w.length > 2 && !stopWords.has(w));
 
-      if (words.length > 0) {
-        query.$and = words.map(word => ({
-          $or: [
-            { name: { $regex: new RegExp(word, 'i') } },
-            { description: { $regex: new RegExp(word, 'i') } }
-          ]
-        }));
+      for (const word of words) {
+        const rx = new RegExp(escapeRegex(word), 'i');
+        andClauses.push({
+          $or: [{ name: { $regex: rx } }, { description: { $regex: rx } }, { fabricType: { $regex: rx } }]
+        });
       }
     }
 
     if (color) {
-      const colorQuery = color.toLowerCase();
+      const colorQuery = String(color).toLowerCase();
       if (colorQuery.includes('light')) {
         query.shadeCategories = 'light';
       } else if (colorQuery.includes('dark')) {
         query.shadeCategories = 'dark';
       } else {
-        query.$or = [
-          ...(query.$or || []),
-          { shadeCategories: { $regex: new RegExp(color, 'i') } },
-          { colors: { $regex: new RegExp(color, 'i') } }
-        ];
+        const rx = new RegExp(escapeRegex(color), 'i');
+        andClauses.push({
+          $or: [{ shadeCategories: { $regex: rx } }, { colors: { $regex: rx } }]
+        });
       }
+    }
+
+    if (andClauses.length > 0) {
+      query.$and = andClauses;
     }
 
     let products = await Product.find(query, buildProductProjection())
       .populate('category', 'name')
       .sort({ purchases: -1, createdAt: -1 })
-      .limit(12)
+      .limit(50)
       .lean();
 
     if (minPrice !== undefined || maxPrice !== undefined) {
-      products = products.filter(p => {
+      products = products.filter((p) => {
         const pPrice = p.discountPrice || p.price || 0;
         if (minPrice !== undefined && pPrice < minPrice) return false;
         if (maxPrice !== undefined && pPrice > maxPrice) return false;
@@ -91,7 +107,7 @@ const dbFunctions = {
       });
     }
 
-    return { products: serializeProducts(products) };
+    return { products: serializeProducts(products.slice(0, 12)) };
   },
 
   trackOrder: async ({ orderId }) => {
