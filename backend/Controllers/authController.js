@@ -136,6 +136,7 @@ const verifyEmail = async (req, res) => {
     user.emailVerificationToken = undefined;
     user.emailVerificationExpire = undefined;
     user.lastLogin = Date.now();
+    user.lastSeen = Date.now();
     await user.save({ validateBeforeSave: false });
 
     const shopUrl = `${getFrontendBaseUrl()}/products`;
@@ -225,6 +226,7 @@ const loginUser = async (req, res) => {
     }
 
     user.lastLogin = Date.now();
+    user.lastSeen = Date.now();
     await user.save({ validateBeforeSave: false });
 
     res.json({
@@ -537,10 +539,23 @@ const heartbeatUser = async (req, res) => {
 
 // ── Admin: User Management ────────────────────────────────────────────────────
 
+const ONLINE_WINDOW_MS = 8000;
+
 const getAllUsers = async (req, res) => {
   try {
-    const users = await User.find().select('-password').sort('-createdAt');
-    res.json({ success: true, count: users.length, users });
+    const serverNow = new Date();
+    const serverNowMs = serverNow.getTime();
+    const rawUsers = await User.find().select('-password').sort('-createdAt').lean();
+    const users = rawUsers.map((u) => {
+      const isBlocked = Boolean(u.isBlocked || u.isActive === false);
+      const lastSeenMs = u.lastSeen ? new Date(u.lastSeen).getTime() : 0;
+      const isLiveOnline = !isBlocked && lastSeenMs > 0 && (serverNowMs - lastSeenMs <= ONLINE_WINDOW_MS);
+      return {
+        ...u,
+        isLiveOnline
+      };
+    });
+    res.json({ success: true, count: users.length, serverNow, users });
   } catch (error) {
     res.status(500).json({ success: false, message: 'Server error', error: error.message });
   }

@@ -319,7 +319,15 @@ const AdminPanel = () => {
   const loadProducts = async () => { const r = await getProducts(); setProducts(r.data.products); };
   const loadCategories = async () => { const r = await getCategories(); setCategories(r.data.categories); };
   const loadOrders = async () => { const r = await getAllOrders(); setOrders(r.data.orders); };
-  const loadUsers = async () => { const r = await getAllUsers(); setUsers(r.data.users); };
+  const loadUsers = async () => {
+    const r = await getAllUsers();
+    setUsers(r.data.users || []);
+    if (r.data?.serverNow) {
+      setNowMs(new Date(r.data.serverNow).getTime());
+    } else {
+      setNowMs(Date.now());
+    }
+  };
 
   useEffect(() => {
     loadProducts();
@@ -335,19 +343,14 @@ const AdminPanel = () => {
     if (tab === 'storage') loadStorageAndCoupons();
   }, [tab]);
 
-  // Live 5-second heartbeat monitor on Customers tab
+  // Live presence monitor on Customers tab (synced to server clock)
   useEffect(() => {
     if (tab !== 'users') return;
     const refreshId = window.setInterval(() => {
       loadUsers().catch(() => {});
-      setNowMs(Date.now());
-    }, 3500);
-    const tickId = window.setInterval(() => {
-      setNowMs(Date.now());
-    }, 1500);
+    }, 2500);
     return () => {
       window.clearInterval(refreshId);
-      window.clearInterval(tickId);
     };
   }, [tab]);
 
@@ -2962,7 +2965,9 @@ const AdminPanel = () => {
                   {users.map((u, i) => {
                     const isBlocked = Boolean(u.isBlocked || u.isActive === false);
                     const lastSeenMs = u.lastSeen ? new Date(u.lastSeen).getTime() : 0;
-                    const isLiveOnline = !isBlocked && lastSeenMs > 0 && (nowMs - lastSeenMs <= 5000);
+                    const isLiveOnline = typeof u.isLiveOnline === 'boolean'
+                      ? (!isBlocked && u.isLiveOnline)
+                      : (!isBlocked && lastSeenMs > 0 && (nowMs - lastSeenMs <= 8000));
 
                     return (
                       <tr key={u._id} style={{ backgroundColor: i % 2 === 0 ? 'white' : '#fafafa', opacity: isBlocked ? 0.65 : 1 }}>

@@ -102,25 +102,24 @@ function AppContent() {
     return () => window.removeEventListener('wf_store_sale_updated', onSaleUpdated);
   }, [isAdminArea]);
 
-  // 5-second live presence heartbeat for logged-in storefront users
+  // Live presence heartbeat for logged-in storefront users (keeps open tabs active)
   useEffect(() => {
     if (isAdminArea || !user?.token) return;
 
     const ping = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       sendUserHeartbeat().catch(() => {});
     };
 
     ping();
-    const intervalId = window.setInterval(ping, 3000);
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') ping();
-    };
-    document.addEventListener('visibilitychange', onVisibility);
+    const intervalId = window.setInterval(ping, 2500);
+    const onVisibilityOrFocus = () => ping();
+    document.addEventListener('visibilitychange', onVisibilityOrFocus);
+    window.addEventListener('focus', onVisibilityOrFocus);
 
     return () => {
       window.clearInterval(intervalId);
-      document.removeEventListener('visibilitychange', onVisibility);
+      document.removeEventListener('visibilitychange', onVisibilityOrFocus);
+      window.removeEventListener('focus', onVisibilityOrFocus);
     };
   }, [isAdminArea, user?.token]);
 
