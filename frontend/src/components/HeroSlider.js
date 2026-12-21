@@ -29,44 +29,46 @@ const DEFAULT_SLIDES = [
   }
 ];
 
-const AUTO_SLIDE_MS = 4000;
-const ANIMATION_DURATION = 1.2;
+const AUTO_SLIDE_MS = 2800;
+const ANIMATION_DURATION = 0.45;
 
 const slideVariants = {
   enter: () => ({
     opacity: 0,
-    x: '4%'
+    scale: 1.02,
+    zIndex: 1
   }),
   center: {
     opacity: 1,
-    x: 0
+    scale: 1,
+    zIndex: 1
   },
   exit: () => ({
-    opacity: 0,
-    x: '-4%'
+    opacity: 1,
+    zIndex: 0
   })
 };
 
 const textVariants = {
-  hidden: { opacity: 0, y: 28 },
+  hidden: { opacity: 0, y: 16 },
   visible: {
     opacity: 1,
     y: 0,
     transition: {
-      duration: 0.75,
+      duration: 0.35,
       ease: [0.22, 1, 0.36, 1],
-      delayChildren: 0.2,
-      staggerChildren: 0.11
+      delayChildren: 0.04,
+      staggerChildren: 0.05
     }
   }
 };
 
 const itemVariants = {
-  hidden: { opacity: 0, y: 30 },
+  hidden: { opacity: 0, y: 16 },
   visible: {
     opacity: 1,
     y: 0,
-    transition: { duration: 0.3, ease: [0.22, 1, 0.22, 1] }
+    transition: { duration: 0.25, ease: [0.22, 1, 0.36, 1] }
   }
 };
 
@@ -84,6 +86,16 @@ const HeroSlider = ({
     [slides]
   );
   const [activeIndex, setActiveIndex] = useState(0);
+
+  useEffect(() => {
+    // Preload all hero images immediately so slide transitions never flash black
+    safeSlides.forEach((slide) => {
+      if (slide?.image) {
+        const img = new window.Image();
+        img.src = slide.image;
+      }
+    });
+  }, [safeSlides]);
 
   useEffect(() => {
     if (safeSlides.length <= 1) return undefined;
@@ -115,14 +127,14 @@ const HeroSlider = ({
   return (
     <section className="relative h-[100vh] min-h-[80vh] w-full overflow-hidden bg-black text-white">
       <div className="relative h-full w-full overflow-hidden">
-        <AnimatePresence initial={false} mode="wait">
+        <AnimatePresence initial={false}>
           <motion.div
             key={activeIndex}
             variants={slideVariants}
             initial="enter"
             animate="center"
             exit="exit"
-            transition={{ duration: ANIMATION_DURATION, ease: [0.24, 0.2, 0.2, 1] }}
+            transition={{ duration: ANIMATION_DURATION, ease: [0.22, 1, 0.36, 1] }}
             className="absolute inset-0 will-change-opacity"
             aria-label={currentSlide.alt}
           >
@@ -131,8 +143,8 @@ const HeroSlider = ({
               src={currentSlide.image}
               alt={currentSlide.alt}
               fetchpriority={activeIndex === 0 ? 'high' : 'auto'}
-              loading={activeIndex === 0 ? 'eager' : 'lazy'}
-              decoding={activeIndex === 0 ? 'sync' : 'async'}
+              loading="eager"
+              decoding="async"
               className="hero-image-drift"
               style={{
                 position: 'absolute',
@@ -148,7 +160,7 @@ const HeroSlider = ({
           </motion.div>
         </AnimatePresence>
 
-        <div className="absolute inset-0 flex items-center justify-center px-4 sm:px-8 lg:px-12">
+        <div className="absolute inset-0 z-10 flex items-center justify-center px-4 sm:px-8 lg:px-12">
           <motion.div
             key={`${activeIndex}-content`}
             variants={textVariants}
