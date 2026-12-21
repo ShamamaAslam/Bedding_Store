@@ -1,32 +1,4 @@
-const fs = require('fs');
-const path = require('path');
-const axios = require('axios');
 const { getGeminiClient, GEMINI_MODELS_BY_PRIORITY } = require('./aiService');
-
-const ROOM_INPUTS_DIR = path.join(__dirname, '..', 'uploads', 'room-inputs');
-
-const ensureRoomInputsDir = () => {
-  if (!fs.existsSync(ROOM_INPUTS_DIR)) {
-    fs.mkdirSync(ROOM_INPUTS_DIR, { recursive: true });
-  }
-};
-
-const cleanupOldRoomInputs = () => {
-  try {
-    ensureRoomInputsDir();
-    const now = Date.now();
-    const maxAgeMs = 60 * 60 * 1000;
-    for (const file of fs.readdirSync(ROOM_INPUTS_DIR)) {
-      const fullPath = path.join(ROOM_INPUTS_DIR, file);
-      const stat = fs.statSync(fullPath);
-      if (now - stat.mtimeMs > maxAgeMs) {
-        fs.unlinkSync(fullPath);
-      }
-    }
-  } catch {
-    // Non-critical cleanup
-  }
-};
 
 const buildCatalogContext = (products = []) =>
   products.slice(0, 60).map((p) => ({
@@ -39,8 +11,14 @@ const buildCatalogContext = (products = []) =>
     shades: p.shadeCategories || []
   }));
 
-const buildStylistPrompt = ({ catalog, roomType, stylePreference, notes, maxRecommendations = 4, customInstructions = '' }) => `You are an expert interior textile stylist for Wajahat Fabrics (WF Bedding Store).
-Analyze the user's uploaded room/house photograph carefully and recommend ${Math.max(1, Math.min(8, maxRecommendations))} REAL products strictly from our store catalog below that will elevate the room's look.
+const buildStylistPrompt = ({ catalog, roomType, stylePreference, notes, maxRecommendations = 4, customInstructions = '' }) => `You are an expert interior textile stylist and spatial vision detector for Wajahat Fabrics (WF Bedding Store).
+Analyze the user's uploaded room photograph carefully:
+1. Detect the EXACT physical areas visible in the photo (do NOT invent furniture that is not there):
+   - Window (if visible): center xPct (0-100), center yPct (0-100), widthPct (8-55), heightPct (12-70), and wall perspective rotateYDeg (-35 to +35; positive if window is on the left wall angled toward center, negative if on the right wall).
+   - Bed (if a real bed is visible): center xPct, center yPct, widthPct, scaleY (0.5-1.1), rotateDeg (-20 to +20).
+   - Sofa (if a sofa/couch is visible): center xPct, center yPct, widthPct, rotateYDeg (-30 to +30).
+   - Floor / empty center area (visible floor/carpet where a rug, prayer mat, floor cushions, or featured bedding preview fits naturally): center xPct, center yPct, widthPct.
+2. Recommend ${Math.max(1, Math.min(8, maxRecommendations))} REAL products strictly from our STORE CATALOG below that actually fit the room's walls, carpet, lighting, and detected spaces (for example: if there is a window, include Curtains placed on the window; if there is a bed, include Bedsheets/Comforters/Pillows placed on the bed; if it is an empty room with carpet and a window, include Curtains for the window plus coordinating floor/bedding accents).
 
 User preferences:
 - Room type hint: ${roomType || 'Auto-detect from photo'}
@@ -54,20 +32,37 @@ ${JSON.stringify(catalog)}
 Return ONLY valid JSON (no markdown fences, no commentary) matching this exact schema:
 {
   "roomAnalysis": {
-    "detectedRoomType": "e.g., Master Bedroom / Living Room / Guest Bedroom",
-    "currentPalette": "describe wall, floor, and furniture colors seen in the photo",
+    "detectedRoomType": "e.g., Empty Bedroom / Master Bedroom / Living Room",
+    "currentPalette": "describe exact wall, floor, and furniture colors seen in the photo",
     "lighting": "describe natural/artificial lighting in the photo",
-    "designOpportunity": "1-2 sentences on what textiles/colors will elevate this exact space",
-    "summary": "2-3 warm, specific sentences addressing the user about their room photo"
+    "designOpportunity": "1-2 sentences on what Wajahat Fabrics textiles will elevate this exact space",
+    "summary": "2-3 warm, accurate sentences describing what is actually in the photo and how these store items elevate it",
+    "detectedZones": {
+      "hasBed": false,
+      "hasWindow": true,
+      "hasSofa": false,
+      "lightingBrightness": 1.0
+    }
   },
   "recommendedProducts": [
     {
       "productId": "exact id string from STORE CATALOG",
-      "reason": "specific explanation of why this item matches the room's walls/furniture/lighting",
-      "placementTip": "where and how to style it in this room"
+      "reason": "specific explanation referencing the real walls/window/bed/floor in the photo",
+      "placementTip": "where and how to style it in this room",
+      "placement": {
+        "targetZone": "window | bed | sofa | floor",
+        "xPct": 24,
+        "yPct": 42,
+        "widthPct": 22,
+        "scaleY": 1.0,
+        "rotateDeg": 0,
+        "rotateYDeg": 22,
+        "rotateXDeg": 0,
+        "opacity": 0.94,
+        "blendMode": "normal"
+      }
     }
-  ],
-  "demoImagePrompt": "Detailed photorealistic interior photography prompt recreating this exact room layout, wall color, window position, lighting, and furniture from the photo, now styled with the recommended products (describe the exact colors, fabric textures, bedding, curtains, cushions, or throws in place). Keep it under 450 characters, no text or watermarks."
+  ]
 }`;
 
 const extractJsonObject = (rawText = '') => {
@@ -100,11 +95,116 @@ const analyzeWithGeminiVision = async ({ base64Image, mimeType, prompt }) => {
   throw lastError || new Error('Gemini vision failed.');
 };
 
+const defaultPlacementForProduct = (product, index = 0, detectedZones = {}) => {
+  const cat = String(product?.category?.name || '').toLowerCase();
+
+  if (cat.includes('curtain')) {
+    return {
+      targetZone: 'window',
+      xPct: 24,
+      yPct: 43,
+      widthPct: 20,
+      scaleY: 1.12,
+      rotateDeg: 0,
+      rotateYDeg: 18,
+      rotateXDeg: 0,
+      opacity: 0.94,
+      blendMode: 'normal'
+    };
+  }
+
+  if (cat.includes('pillow') || cat.includes('cushion')) {
+    return {
+      targetZone: detectedZones.hasBed ? 'bed' : 'floor',
+      xPct: 48 + (index % 2) * 8,
+      yPct: detectedZones.hasBed ? 48 : 68,
+      widthPct: 16,
+      scaleY: 0.95,
+      rotateDeg: -5,
+      rotateYDeg: 0,
+      rotateXDeg: 8,
+      opacity: 0.96,
+      blendMode: 'normal'
+    };
+  }
+
+  if (cat.includes('prayer') || cat.includes('mat') || cat.includes('rug')) {
+    return {
+      targetZone: 'floor',
+      xPct: 50,
+      yPct: 77,
+      widthPct: 38,
+      scaleY: 0.62,
+      rotateDeg: -4,
+      rotateYDeg: 0,
+      rotateXDeg: 35,
+      opacity: 0.92,
+      blendMode: 'multiply'
+    };
+  }
+
+  if (cat.includes('sofa') || cat.includes('throw')) {
+    return {
+      targetZone: detectedZones.hasSofa ? 'sofa' : 'floor',
+      xPct: 56,
+      yPct: 68,
+      widthPct: 32,
+      scaleY: 0.78,
+      rotateDeg: 0,
+      rotateYDeg: 0,
+      rotateXDeg: 18,
+      opacity: 0.93,
+      blendMode: 'normal'
+    };
+  }
+
+  // Bedsheets / Comforters / Blankets / Bedspreads
+  return {
+    targetZone: detectedZones.hasBed ? 'bed' : 'floor',
+    xPct: 55,
+    yPct: detectedZones.hasBed ? 62 : 70,
+    widthPct: detectedZones.hasBed ? 44 : 34,
+    scaleY: detectedZones.hasBed ? 0.74 : 0.68,
+    rotateDeg: -2,
+    rotateYDeg: 0,
+    rotateXDeg: detectedZones.hasBed ? 18 : 28,
+    opacity: 0.93,
+    blendMode: 'normal'
+  };
+};
+
+const clamp = (num, min, max, fallback) => {
+  const n = Number(num);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+};
+
+const sanitizePlacement = (rawPlacement, product, index, detectedZones) => {
+  const defaults = defaultPlacementForProduct(product, index, detectedZones);
+  if (!rawPlacement || typeof rawPlacement !== 'object') return defaults;
+
+  const allowedZones = new Set(['window', 'bed', 'sofa', 'floor']);
+  const targetZone = allowedZones.has(rawPlacement.targetZone) ? rawPlacement.targetZone : defaults.targetZone;
+
+  return {
+    targetZone,
+    xPct: clamp(rawPlacement.xPct, 8, 92, defaults.xPct),
+    yPct: clamp(rawPlacement.yPct, 12, 88, defaults.yPct),
+    widthPct: clamp(rawPlacement.widthPct, 10, 75, defaults.widthPct),
+    scaleY: clamp(rawPlacement.scaleY, 0.45, 1.35, defaults.scaleY),
+    rotateDeg: clamp(rawPlacement.rotateDeg, -45, 45, defaults.rotateDeg),
+    rotateYDeg: clamp(rawPlacement.rotateYDeg, -45, 45, defaults.rotateYDeg),
+    rotateXDeg: clamp(rawPlacement.rotateXDeg, -45, 45, defaults.rotateXDeg),
+    opacity: clamp(rawPlacement.opacity, 0.4, 1, defaults.opacity),
+    blendMode: rawPlacement.blendMode === 'multiply' ? 'multiply' : 'normal'
+  };
+};
+
 const buildHeuristicRecommendations = ({ products, roomType = '', stylePreference = '' }) => {
   const room = roomType.toLowerCase();
   const preferredCategories = room.includes('living') || room.includes('lounge')
     ? ['curtains', 'sofa covers', 'pillows & cushions', 'sofa throw', 'blankets & quilts']
-    : ['bedsheets', 'comforters', 'curtains', 'pillows & cushions', 'bedspread', 'blankets & quilts'];
+    : ['curtains', 'bedsheets', 'comforters', 'pillows & cushions', 'bedspread', 'blankets & quilts'];
 
   const ranked = [...products].sort((a, b) => {
     const aCat = (a.category?.name || '').toLowerCase();
@@ -125,109 +225,24 @@ const buildHeuristicRecommendations = ({ products, roomType = '', stylePreferenc
       picked.push({
         productId: String(prod._id),
         reason: `Curated ${cat.toLowerCase()} piece in ${prod.fabricType || 'premium fabric'} that elevates your ${roomType || 'room'} with a ${stylePreference || 'refined'} look.`,
-        placementTip: `Pair this ${prod.name} with contrasting neutral textures for balanced depth.`
+        placementTip: `Position ${prod.name} as a focal textile layer balanced against your room walls and light.`,
+        placement: defaultPlacementForProduct(prod, picked.length, { hasBed: false, hasWindow: true })
       });
     }
     if (picked.length >= 4) break;
   }
 
-  const productNames = picked
-    .map((item) => products.find((p) => String(p._id) === item.productId)?.name)
-    .filter(Boolean)
-    .join(', ');
-
   return {
     roomAnalysis: {
-      detectedRoomType: roomType || 'Bedroom / Living Space',
-      currentPalette: 'Balanced interior tones',
+      detectedRoomType: roomType || 'Room Space',
+      currentPalette: 'Balanced neutral tones',
       lighting: 'Ambient indoor lighting',
-      designOpportunity: 'Layering coordinated curtains, plush cushions, and crisp bedding transforms the room immediately.',
-      summary: `We selected ${picked.length} coordinating pieces from Wajahat Fabrics to bring a cohesive, boutique finish to your space.`
+      designOpportunity: 'Layering coordinated curtains, cushions, and textured bedding transforms your exact room immediately.',
+      summary: `We selected ${picked.length} real pieces from Wajahat Fabrics and positioned them onto your uploaded room photo.`,
+      detectedZones: { hasBed: false, hasWindow: true, hasSofa: false, lightingBrightness: 1.0 }
     },
-    recommendedProducts: picked,
-    demoImagePrompt: `Photorealistic interior photo of a ${roomType || 'modern luxury bedroom'}, ${stylePreference || 'warm neutral luxury'} style, decorated with ${productNames || 'luxury cotton bedsheets, layered cushions, and flowing curtains'}, soft natural sunlight, architectural digest photography`
+    recommendedProducts: picked
   };
-};
-
-const fetchImageWithRetry = async (url, retries = 2) => {
-  for (let attempt = 0; attempt <= retries; attempt++) {
-    try {
-      const response = await axios.get(url, {
-        responseType: 'arraybuffer',
-        timeout: 28000,
-        headers: { Accept: 'image/*' }
-      });
-
-      const contentType = String(response.headers['content-type'] || '');
-      if (contentType.startsWith('image/') && response.data?.byteLength > 1000) {
-        const base64 = Buffer.from(response.data).toString('base64');
-        return `data:${contentType.split(';')[0]};base64,${base64}`;
-      }
-    } catch (err) {
-      const status = err.response?.status;
-      if ((status === 429 || status === 503) && attempt < retries) {
-        const retryAfter = Number(err.response?.headers?.['retry-after'] || 3);
-        await new Promise((r) => setTimeout(r, Math.min(retryAfter, 5) * 1000));
-        continue;
-      }
-      console.warn(`Preview generation attempt ${attempt + 1} failed:`, err.message);
-    }
-  }
-  return null;
-};
-
-const generateDemoPreviewImage = async ({ prompt, uploadedBuffer, uploadedMimeType, publicBaseUrl }) => {
-  const cleanPrompt = String(prompt || 'Photorealistic luxury bedroom makeover with layered cotton bedding, velvet curtains, and cushions, warm daylight')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 480);
-
-  const seed = Math.floor(Math.random() * 1000000);
-  let tempInputFile = null;
-
-  try {
-    // 1. If publicly hosted (e.g., Render HTTPS), save temp input & try free Pollinations image-to-image first
-    const isPublicHost = publicBaseUrl && /^https:\/\/(?!localhost|127\.0\.0\.1)/i.test(publicBaseUrl);
-    if (isPublicHost && uploadedBuffer) {
-      cleanupOldRoomInputs();
-      ensureRoomInputsDir();
-      const ext = uploadedMimeType === 'image/png' ? 'png' : (uploadedMimeType === 'image/webp' ? 'webp' : 'jpg');
-      const fileName = `room-${Date.now()}-${Math.round(Math.random() * 1e6)}.${ext}`;
-      tempInputFile = path.join(ROOM_INPUTS_DIR, fileName);
-      fs.writeFileSync(tempInputFile, uploadedBuffer);
-
-      const publicInputUrl = `${publicBaseUrl}/uploads/room-inputs/${fileName}`;
-      const img2ImgUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(cleanPrompt)}?model=microsoft/mai-image-2.7-flash&width=1024&height=680&seed=${seed}&image=${encodeURIComponent(publicInputUrl)}`;
-      const editedDataUrl = await fetchImageWithRetry(img2ImgUrl, 1);
-      if (editedDataUrl) {
-        return { previewImage: editedDataUrl, previewMode: 'ai-image-to-image' };
-      }
-    }
-
-    // 2. Free Pollinations text-to-image styled directly from the vision analysis of the user's room + store items
-    const txt2ImgUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(cleanPrompt)}?width=1024&height=680&nologo=true&seed=${seed}`;
-    const generatedDataUrl = await fetchImageWithRetry(txt2ImgUrl, 2);
-    if (generatedDataUrl) {
-      return { previewImage: generatedDataUrl, previewMode: 'ai-room-render' };
-    }
-
-    // 3. Fallback URL so browser can still attempt lazy load if server hit timeout
-    return {
-      previewImage: null,
-      fallbackRemoteUrl: txt2ImgUrl,
-      previewMode: 'moodboard-fallback'
-    };
-  } finally {
-    if (tempInputFile && fs.existsSync(tempInputFile)) {
-      setTimeout(() => {
-        try {
-          if (fs.existsSync(tempInputFile)) fs.unlinkSync(tempInputFile);
-        } catch {
-          // ignore cleanup failure
-        }
-      }, 15000);
-    }
-  }
 };
 
 const analyzeAndStyleRoom = async ({
@@ -237,9 +252,7 @@ const analyzeAndStyleRoom = async ({
   roomType,
   stylePreference,
   notes,
-  publicBaseUrl,
   maxRecommendations = 4,
-  previewMode = 'ai_and_moodboard',
   customInstructions = ''
 }) => {
   const targetCount = Math.max(1, Math.min(8, Number(maxRecommendations) || 4));
@@ -258,7 +271,7 @@ const analyzeAndStyleRoom = async ({
     aiOutput = buildHeuristicRecommendations({ products, roomType, stylePreference });
   }
 
-  // Strictly validate recommended product IDs against real MongoDB catalog
+  const detectedZones = aiOutput?.roomAnalysis?.detectedZones || {};
   const productMap = new Map(products.map((p) => [String(p._id), p]));
   const rawRecs = Array.isArray(aiOutput?.recommendedProducts) ? aiOutput.recommendedProducts : [];
 
@@ -274,12 +287,12 @@ const analyzeAndStyleRoom = async ({
       validatedRecs.push({
         product: productDoc,
         reason: String(rec.reason || `Matches your room palette and elevates the ${roomType || 'space'}.`).trim(),
-        placementTip: String(rec.placementTip || 'Style as a focal textile layer in your room.').trim()
+        placementTip: String(rec.placementTip || 'Style as a focal textile layer in your room.').trim(),
+        placement: sanitizePlacement(rec.placement, productDoc, validatedRecs.length, detectedZones)
       });
     }
   }
 
-  // Ensure up to targetCount real catalog products if AI picked fewer valid IDs
   if (validatedRecs.length < Math.min(3, targetCount)) {
     const fallback = buildHeuristicRecommendations({ products, roomType, stylePreference });
     for (const rec of fallback.recommendedProducts) {
@@ -291,25 +304,12 @@ const analyzeAndStyleRoom = async ({
         validatedRecs.push({
           product: productDoc,
           reason: rec.reason,
-          placementTip: rec.placementTip
+          placementTip: rec.placementTip,
+          placement: sanitizePlacement(rec.placement, productDoc, validatedRecs.length, detectedZones)
         });
       }
     }
   }
-
-  const productNamesList = validatedRecs.map((r) => r.product.name).join(', ');
-  const finalPrompt = aiOutput?.demoImagePrompt
-    ? `${aiOutput.demoImagePrompt} Featuring ${productNamesList}.`
-    : `Photorealistic interior makeover of this ${roomType || 'room'} styled with ${productNamesList}, cozy luxury home textiles, natural lighting.`;
-
-  const previewResult = previewMode === 'moodboard_only'
-    ? { previewImage: null, fallbackRemoteUrl: null, previewMode: 'moodboard-only' }
-    : await generateDemoPreviewImage({
-      prompt: finalPrompt,
-      uploadedBuffer: imageBuffer,
-      uploadedMimeType: mimeType,
-      publicBaseUrl
-    });
 
   return {
     provider: aiProvider,
@@ -317,15 +317,14 @@ const analyzeAndStyleRoom = async ({
       detectedRoomType: roomType || 'Living / Bedroom Space',
       currentPalette: 'Natural tones',
       lighting: 'Balanced ambient lighting',
-      designOpportunity: 'Adding coordinated Wajahat Fabrics textiles will give this room a polished designer finish.',
-      summary: 'Here are handpicked pieces from our store tailored to your room photo.'
+      designOpportunity: 'Adding coordinated Wajahat Fabrics textiles will give your exact room a polished designer finish.',
+      summary: 'Here are handpicked pieces from our store placed directly onto your room photo.',
+      detectedZones
     },
     recommendations: validatedRecs,
     demoPreview: {
-      imageDataUrl: previewResult.previewImage,
-      fallbackRemoteUrl: previewResult.fallbackRemoteUrl || null,
-      mode: previewResult.previewMode,
-      promptUsed: finalPrompt
+      mode: 'exact-room-compositor',
+      preservesOriginalRoom: true
     }
   };
 };

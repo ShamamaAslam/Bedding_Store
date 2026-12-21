@@ -11,33 +11,40 @@ const DEFAULT_STYLE_PRESETS = ['Luxury Modern', 'Warm Neutral', 'Royal Classic',
 const inferLayerPreset = (product) => {
   const cat = String(product?.category?.name || '').toLowerCase();
   if (cat.includes('curtain')) {
-    return { x: 76, y: 34, widthPct: 26, scaleY: 1.15, rotate: 0, opacity: 0.92, blendMode: 'normal', radius: 10 };
+    return { targetZone: 'window', x: 24, y: 43, widthPct: 20, scaleY: 1.12, rotate: 0, rotateY: 18, rotateX: 0, opacity: 0.94, blendMode: 'normal', radius: 8 };
   }
   if (cat.includes('pillow') || cat.includes('cushion')) {
-    return { x: 50, y: 48, widthPct: 20, scaleY: 0.95, rotate: -6, opacity: 0.96, blendMode: 'normal', radius: 14 };
+    return { targetZone: 'bed', x: 48, y: 52, widthPct: 16, scaleY: 0.95, rotate: -5, rotateY: 0, rotateX: 8, opacity: 0.96, blendMode: 'normal', radius: 14 };
+  }
+  if (cat.includes('prayer') || cat.includes('mat') || cat.includes('rug')) {
+    return { targetZone: 'floor', x: 50, y: 76, widthPct: 36, scaleY: 0.62, rotate: -3, rotateY: 0, rotateX: 30, opacity: 0.92, blendMode: 'multiply', radius: 12 };
   }
   if (cat.includes('sofa') || cat.includes('throw')) {
-    return { x: 52, y: 60, widthPct: 44, scaleY: 0.8, rotate: 0, opacity: 0.9, blendMode: 'multiply', radius: 14 };
+    return { targetZone: 'sofa', x: 55, y: 66, widthPct: 34, scaleY: 0.78, rotate: 0, rotateY: 0, rotateX: 16, opacity: 0.93, blendMode: 'normal', radius: 12 };
   }
-  // Default: Bedsheet / Comforter / Blanket / Quilt placed across bed area
-  return { x: 50, y: 62, widthPct: 48, scaleY: 0.72, rotate: -2, opacity: 0.9, blendMode: 'normal', radius: 16 };
+  return { targetZone: 'bed', x: 55, y: 64, widthPct: 40, scaleY: 0.72, rotate: -2, rotateY: 0, rotateX: 20, opacity: 0.93, blendMode: 'normal', radius: 14 };
 };
 
-const createLayerFromProduct = (product, existingCount = 0) => {
-  const preset = inferLayerPreset(product);
-  const offset = (existingCount % 4) * 4;
+const createLayerFromRecommendation = (rec, existingCount = 0) => {
+  const product = rec?.product || rec;
+  const p = rec?.placement;
+  const fallback = inferLayerPreset(product);
+
   return {
-    layerId: `layer-${Date.now()}-${Math.round(Math.random() * 1e6)}`,
+    layerId: `layer-${Date.now()}-${existingCount}-${Math.round(Math.random() * 1e6)}`,
     product,
     imageUrl: getProductImage(product),
-    x: Math.min(82, preset.x + offset),
-    y: Math.min(82, preset.y + (offset % 6)),
-    widthPct: preset.widthPct,
-    scaleY: preset.scaleY,
-    rotate: preset.rotate,
-    opacity: preset.opacity,
-    blendMode: preset.blendMode,
-    radius: preset.radius
+    targetZone: p?.targetZone || fallback.targetZone,
+    x: p?.xPct ?? fallback.x,
+    y: p?.yPct ?? fallback.y,
+    widthPct: p?.widthPct ?? fallback.widthPct,
+    scaleY: p?.scaleY ?? fallback.scaleY,
+    rotate: p?.rotateDeg ?? fallback.rotate,
+    rotateY: p?.rotateYDeg ?? fallback.rotateY,
+    rotateX: p?.rotateXDeg ?? fallback.rotateX,
+    opacity: p?.opacity ?? fallback.opacity,
+    blendMode: p?.blendMode || fallback.blendMode,
+    radius: fallback.radius
   };
 };
 
@@ -46,7 +53,7 @@ const loadCorsImage = async (src) => {
   if (src.startsWith('data:') || src.startsWith('blob:')) {
     return new Promise((resolve) => {
       const img = new Image();
-      img.onload = () => resolve(img);
+      img.onload = () => resolve({ img, objUrl: null });
       img.onerror = () => resolve(null);
       img.src = src;
     });
@@ -76,6 +83,67 @@ const loadCorsImage = async (src) => {
   }
 };
 
+const RoomSceneLayers = ({
+  layers = [],
+  selectedLayerId = null,
+  interactive = false,
+  showTags = true,
+  onLayerPointerDown
+}) => (
+  <>
+    {layers.map((layer) => {
+      const isSelected = interactive && layer.layerId === selectedLayerId;
+      const transformStr = [
+        'translate(-50%, -50%)',
+        'perspective(900px)',
+        `rotateY(${layer.rotateY || 0}deg)`,
+        `rotateX(${layer.rotateX || 0}deg)`,
+        `rotate(${layer.rotate || 0}deg)`,
+        `scaleY(${layer.scaleY || 1})`
+      ].join(' ');
+
+      return (
+        <div
+          key={layer.layerId}
+          onPointerDown={interactive && onLayerPointerDown ? (e) => onLayerPointerDown(e, layer) : undefined}
+          style={{
+            position: 'absolute',
+            left: `${layer.x}%`,
+            top: `${layer.y}%`,
+            width: `${layer.widthPct}%`,
+            transform: transformStr,
+            opacity: layer.opacity,
+            mixBlendMode: layer.blendMode || 'normal',
+            borderRadius: `${layer.radius || 12}px`,
+            overflow: 'hidden',
+            cursor: interactive ? 'grab' : 'default',
+            boxShadow: isSelected
+              ? '0 0 0 3px #0e7a6d, 0 18px 36px rgba(0,0,0,0.45)'
+              : '0 14px 28px rgba(0,0,0,0.34)',
+            userSelect: 'none',
+            touchAction: interactive ? 'none' : 'auto',
+            pointerEvents: interactive ? 'auto' : 'none',
+            zIndex: isSelected ? 20 : 10
+          }}
+        >
+          <img
+            src={layer.imageUrl}
+            alt={layer.product?.name}
+            style={{ width: '100%', height: 'auto', display: 'block', pointerEvents: 'none' }}
+            draggable={false}
+          />
+          {showTags && (
+            <div style={styles.layerTag}>
+              <span>{layer.product?.name}</span>
+              <span style={{ color: '#9ee6da', marginLeft: '6px' }}>Rs. {getEffectivePrice(layer.product)}</span>
+            </div>
+          )}
+        </div>
+      );
+    })}
+  </>
+);
+
 const RoomStylist = () => {
   const { addToCart } = useCart();
   const [stylistConfig, setStylistConfig] = useState({
@@ -93,11 +161,11 @@ const RoomStylist = () => {
   const [result, setResult] = useState(null);
   const [addedIds, setAddedIds] = useState({});
   const [bundleAdded, setBundleAdded] = useState(false);
-  const [demoImgFailed, setDemoImgFailed] = useState(false);
 
-  // Interactive Upgrade States
+  // Exact-Room Studio States
   const [previewTab, setPreviewTab] = useState('split'); // 'split' | 'placer' | 'side'
-  const [splitPos, setSplitPos] = useState(50);
+  const [splitPos, setSplitPos] = useState(45);
+  const [showHotspotTags, setShowHotspotTags] = useState(true);
   const [placedLayers, setPlacedLayers] = useState([]);
   const [selectedLayerId, setSelectedLayerId] = useState(null);
   const [exportingPng, setExportingPng] = useState(false);
@@ -154,7 +222,6 @@ const RoomStylist = () => {
     setResult(null);
     setPlacedLayers([]);
     setSelectedLayerId(null);
-    setDemoImgFailed(false);
     setSelectedFile(file);
 
     const reader = new FileReader();
@@ -171,7 +238,6 @@ const RoomStylist = () => {
 
     setLoading(true);
     setError('');
-    setDemoImgFailed(false);
 
     try {
       const formData = new FormData();
@@ -185,15 +251,12 @@ const RoomStylist = () => {
         setResult(res.data);
         const recs = Array.isArray(res.data.recommendations) ? res.data.recommendations : [];
         const initialLayers = recs
-          .slice(0, 2)
           .filter((r) => r?.product && getProductImage(r.product))
-          .map((r, idx) => createLayerFromProduct(r.product, idx));
+          .map((r, idx) => createLayerFromRecommendation(r, idx));
         setPlacedLayers(initialLayers);
         setSelectedLayerId(initialLayers[0]?.layerId || null);
-
-        const hasAiImg = Boolean(res.data.demoPreview?.imageDataUrl || res.data.demoPreview?.fallbackRemoteUrl);
-        setPreviewTab(hasAiImg ? 'split' : 'placer');
-        setSplitPos(52);
+        setPreviewTab('split');
+        setSplitPos(42);
       } else {
         setError(res.data?.message || 'Unable to style your room right now.');
       }
@@ -236,7 +299,7 @@ const RoomStylist = () => {
 
   const handlePlaceProductInRoom = (product) => {
     if (!getProductImage(product)) return;
-    const layer = createLayerFromProduct(product, placedLayers.length);
+    const layer = createLayerFromRecommendation({ product }, placedLayers.length);
     setPlacedLayers((prev) => [...prev, layer]);
     setSelectedLayerId(layer.layerId);
     setPreviewTab('placer');
@@ -262,17 +325,16 @@ const RoomStylist = () => {
   const applyPresetToSelected = (presetType) => {
     if (!selectedLayerId) return;
     if (presetType === 'bed') {
-      updateSelectedLayer({ x: 50, y: 65, widthPct: 50, scaleY: 0.7, rotate: -2, opacity: 0.9, blendMode: 'normal', radius: 16 });
+      updateSelectedLayer({ x: 54, y: 65, widthPct: 44, scaleY: 0.72, rotate: -2, rotateY: 0, rotateX: 20, opacity: 0.93, blendMode: 'normal', radius: 14 });
     } else if (presetType === 'curtain') {
-      updateSelectedLayer({ x: 78, y: 36, widthPct: 24, scaleY: 1.2, rotate: 0, opacity: 0.94, blendMode: 'normal', radius: 8 });
-    } else if (presetType === 'cushion') {
-      updateSelectedLayer({ x: 48, y: 48, widthPct: 18, scaleY: 0.95, rotate: -6, opacity: 0.97, blendMode: 'normal', radius: 14 });
+      updateSelectedLayer({ x: 24, y: 43, widthPct: 20, scaleY: 1.12, rotate: 0, rotateY: 18, rotateX: 0, opacity: 0.94, blendMode: 'normal', radius: 8 });
+    } else if (presetType === 'floor') {
+      updateSelectedLayer({ x: 50, y: 76, widthPct: 38, scaleY: 0.62, rotate: -3, rotateY: 0, rotateX: 30, opacity: 0.92, blendMode: 'multiply', radius: 12 });
     } else if (presetType === 'blend') {
-      updateSelectedLayer({ blendMode: 'multiply', opacity: 0.85 });
+      updateSelectedLayer({ blendMode: 'multiply', opacity: 0.86 });
     }
   };
 
-  // Split Slider Drag Handlers
   const updateSplitFromClientX = (clientX) => {
     const rect = splitBoxRef.current?.getBoundingClientRect();
     if (!rect || rect.width <= 0) return;
@@ -280,7 +342,6 @@ const RoomStylist = () => {
     setSplitPos(Math.round(pct));
   };
 
-  // Interactive Placer Layer Drag Handlers
   const handleLayerPointerDown = (e, layer) => {
     e.stopPropagation();
     e.preventDefault();
@@ -335,7 +396,7 @@ const RoomStylist = () => {
 
     try {
       const baseRes = await loadCorsImage(previewSrc);
-      const baseImg = baseRes?.img || baseRes;
+      const baseImg = baseRes?.img;
       if (!baseImg) throw new Error('Could not load base room image.');
 
       const canvas = document.createElement('canvas');
@@ -346,7 +407,7 @@ const RoomStylist = () => {
 
       for (const layer of placedLayers) {
         const loaded = await loadCorsImage(layer.imageUrl);
-        const layerImg = loaded?.img || loaded;
+        const layerImg = loaded?.img;
         if (loaded?.objUrl) objectUrlsToRevoke.push(loaded.objUrl);
         if (!layerImg) continue;
 
@@ -361,9 +422,13 @@ const RoomStylist = () => {
         ctx.save();
         ctx.translate(cx, cy);
         ctx.rotate(((layer.rotate || 0) * Math.PI) / 180);
+        // Approximate 3D perspective skew on 2D canvas
+        const skewY = Math.sin(((layer.rotateY || 0) * Math.PI) / 180) * 0.35;
+        const skewX = Math.sin(((layer.rotateX || 0) * Math.PI) / 180) * 0.12;
+        ctx.transform(1, skewY, skewX, 1, 0, 0);
         ctx.globalAlpha = layer.opacity ?? 0.92;
         ctx.globalCompositeOperation = layer.blendMode === 'multiply' ? 'multiply' : 'source-over';
-        ctx.shadowColor = 'rgba(0, 0, 0, 0.28)';
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.3)';
         ctx.shadowBlur = 18;
         ctx.shadowOffsetY = 8;
 
@@ -386,13 +451,12 @@ const RoomStylist = () => {
         ctx.restore();
       }
 
-      // Subtle Wajahat Fabrics studio watermark
       ctx.save();
-      ctx.fillStyle = 'rgba(15, 31, 32, 0.72)';
-      ctx.fillRect(18, canvas.height - 46, 268, 30);
+      ctx.fillStyle = 'rgba(15, 31, 32, 0.78)';
+      ctx.fillRect(18, canvas.height - 46, 290, 30);
       ctx.fillStyle = '#ffffff';
       ctx.font = 'bold 14px Segoe UI, sans-serif';
-      ctx.fillText('Styled by Wajahat Fabrics AI Studio', 30, canvas.height - 26);
+      ctx.fillText('Styled with Wajahat Fabrics Products', 30, canvas.height - 26);
       ctx.restore();
 
       const dataUrl = canvas.toDataURL('image/png');
@@ -400,7 +464,7 @@ const RoomStylist = () => {
       link.download = `wajahat-fabrics-room-look-${Date.now()}.png`;
       link.href = dataUrl;
       link.click();
-    } catch (err) {
+    } catch {
       setError('Could not export image directly due to browser CORS restriction on an external image.');
     } finally {
       objectUrlsToRevoke.forEach((u) => URL.revokeObjectURL(u));
@@ -408,7 +472,6 @@ const RoomStylist = () => {
     }
   };
 
-  const demoSrc = result?.demoPreview?.imageDataUrl || (!demoImgFailed ? result?.demoPreview?.fallbackRemoteUrl : '');
   const selectedLayer = useMemo(
     () => placedLayers.find((l) => l.layerId === selectedLayerId) || null,
     [placedLayers, selectedLayerId]
@@ -434,11 +497,11 @@ const RoomStylist = () => {
   return (
     <div style={styles.page}>
       <div style={styles.hero}>
-        <span style={styles.kicker}>AI ROOM STYLIST & INTERACTIVE TRY-ON STUDIO</span>
-        <h1 style={styles.title}>Upload Your Room, Design the Elevated Look</h1>
+        <span style={styles.kicker}>EXACT-ROOM AI TEXTILE TRY-ON STUDIO</span>
+        <h1 style={styles.title}>Preview Our Real Products Inside Your Exact Room</h1>
         <p style={styles.subtitle}>
-          Upload a photo of your bedroom or lounge. Our AI analyzes your lighting & palette, curates real Wajahat Fabrics products,
-          and lets you compare Before/After or place our bedsheets, curtains & cushions directly onto your room photo.
+          Your walls, window, door, and floor stay 100% unchanged. Gemini Vision detects your room zones and places
+          real Wajahat Fabrics curtains, bedsheets, cushions & mats directly onto your photo.
         </p>
       </div>
 
@@ -524,7 +587,7 @@ const RoomStylist = () => {
                 <textarea
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
-                  placeholder="e.g. Want brighter curtains, breathable cotton bedsheets, or warm accent cushions..."
+                  placeholder="e.g. Want brighter curtains on my window, breathable cotton bedsheets, or warm floor cushions..."
                   style={styles.textarea}
                 />
               </div>
@@ -532,7 +595,7 @@ const RoomStylist = () => {
               {error && <div style={styles.errorBox}>{error}</div>}
 
               <button type="submit" style={styles.submitBtn} disabled={loading}>
-                {loading ? '✨ Analyzing Room & Generating Interactive Studio...' : '✨ Style My Room & Open Preview Studio'}
+                {loading ? '✨ Detecting Your Room & Placing Store Products...' : '✨ Detect Room & Preview Our Store Products'}
               </button>
             </div>
           </div>
@@ -545,10 +608,10 @@ const RoomStylist = () => {
             <div style={styles.analysisCard}>
               <div style={styles.analysisHeader}>
                 <div>
-                  <div style={styles.badge}>AI ROOM ANALYSIS</div>
+                  <div style={styles.badge}>AI SPATIAL ROOM ANALYSIS</div>
                   <h2 style={styles.sectionTitle}>{result.roomAnalysis?.detectedRoomType || 'Your Space'}</h2>
                 </div>
-                <span style={styles.providerTag}>Store Catalog Verified</span>
+                <span style={styles.providerTag}>100% Real Room + Real Store Items</span>
               </div>
 
               <p style={styles.summaryText}>{result.roomAnalysis?.summary}</p>
@@ -569,13 +632,13 @@ const RoomStylist = () => {
               </div>
             </div>
 
-            {/* Interactive Preview Studio */}
+            {/* Exact-Room Preview Studio */}
             <div style={styles.previewCard}>
               <div style={styles.studioHeaderRow}>
                 <div>
-                  <h2 style={styles.sectionTitle}>Interactive Room Makeover Studio</h2>
+                  <h2 style={styles.sectionTitle}>Your Room Styled With Store Products</h2>
                   <p style={{ margin: '4px 0 0', color: '#63564b', fontSize: '14px' }}>
-                    Compare Before/After with the split slider, or drag & fit real Wajahat Fabrics products directly on your room!
+                    Your exact room stays intact — only real Wajahat Fabrics products are fitted onto your window, bed, or floor.
                   </p>
                 </div>
 
@@ -585,14 +648,14 @@ const RoomStylist = () => {
                     onClick={() => setPreviewTab('split')}
                     style={{ ...styles.modeBtn, ...(previewTab === 'split' ? styles.modeBtnActive : {}) }}
                   >
-                    ↔️ Split Slider
+                    ↔️ Before / After Slider
                   </button>
                   <button
                     type="button"
                     onClick={() => setPreviewTab('placer')}
                     style={{ ...styles.modeBtn, ...(previewTab === 'placer' ? styles.modeBtnActive : {}) }}
                   >
-                    🛏️ Try On My Room ({placedLayers.length})
+                    🎛️ Adjust & Swap Products ({placedLayers.length})
                   </button>
                   <button
                     type="button"
@@ -604,49 +667,72 @@ const RoomStylist = () => {
                 </div>
               </div>
 
-              {/* VIEW 1: BEFORE / AFTER SPLIT SLIDER */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '13px', color: '#4c4036', cursor: 'pointer', fontWeight: 600 }}>
+                  <input
+                    type="checkbox"
+                    checked={showHotspotTags}
+                    onChange={(e) => setShowHotspotTags(e.target.checked)}
+                  />
+                  <span>Show product name & price labels on room</span>
+                </label>
+
+                <button
+                  type="button"
+                  onClick={handleDownloadComposite}
+                  disabled={exportingPng}
+                  style={styles.downloadBtn}
+                >
+                  {exportingPng ? 'Rendering PNG...' : '📸 Download Styled Room'}
+                </button>
+              </div>
+
+              {/* VIEW 1: BEFORE / AFTER SPLIT SLIDER ON EXACT SAME ROOM */}
               {previewTab === 'split' && (
-                <div>
-                  {demoSrc ? (
-                    <div
-                      ref={splitBoxRef}
-                      style={styles.splitContainer}
-                      onPointerDown={(e) => {
-                        isSlidingRef.current = true;
-                        updateSplitFromClientX(e.clientX);
+                <div
+                  ref={splitBoxRef}
+                  style={styles.splitContainer}
+                  onPointerDown={(e) => {
+                    isSlidingRef.current = true;
+                    updateSplitFromClientX(e.clientX);
+                  }}
+                >
+                  {/* Styled side (Your exact room + AI-placed store products) */}
+                  <div style={{ position: 'relative', width: '100%', height: '100%' }}>
+                    <img src={previewSrc} alt="Styled Exact Room" style={styles.splitImgFull} draggable={false} />
+                    <RoomSceneLayers
+                      layers={placedLayers}
+                      interactive={false}
+                      showTags={showHotspotTags}
+                    />
+                  </div>
+
+                  {/* Original untouched side clipped to splitPos% */}
+                  <div style={{ ...styles.splitBeforeWrap, width: `${splitPos}%` }}>
+                    <img
+                      src={previewSrc}
+                      alt="Original Room"
+                      style={{
+                        ...styles.splitImgFull,
+                        width: splitBoxRef.current ? `${splitBoxRef.current.offsetWidth}px` : '100%',
+                        maxWidth: 'none'
                       }}
-                    >
-                      <img src={demoSrc} alt="AI Styled Room" style={styles.splitImgFull} />
-                      <div style={{ ...styles.splitBeforeWrap, width: `${splitPos}%` }}>
-                        <img
-                          src={previewSrc}
-                          alt="Original Room"
-                          style={{
-                            ...styles.splitImgFull,
-                            width: splitBoxRef.current ? `${splitBoxRef.current.offsetWidth}px` : '100%',
-                            maxWidth: 'none'
-                          }}
-                        />
-                      </div>
+                      draggable={false}
+                    />
+                  </div>
 
-                      <div style={{ ...styles.compareLabel, left: '14px' }}>Your Original Room</div>
-                      <div style={{ ...styles.compareLabel, left: 'auto', right: '14px', background: '#0e7a6d', color: '#fff' }}>
-                        AI Elevated Look
-                      </div>
+                  <div style={{ ...styles.compareLabel, left: '14px' }}>Original Room</div>
+                  <div style={{ ...styles.compareLabel, left: 'auto', right: '14px', background: '#0e7a6d', color: '#fff' }}>
+                    With Wajahat Fabrics Products
+                  </div>
 
-                      <div style={{ ...styles.splitDivider, left: `${splitPos}%` }}>
-                        <div style={styles.splitHandle}>↔</div>
-                      </div>
-                    </div>
-                  ) : (
-                    <div style={{ padding: '24px', borderRadius: '14px', background: '#fbf7f0', textAlign: 'center', color: '#5c4e43' }}>
-                      AI concept render is unavailable right now—use the <b>🛏️ Try On My Room</b> tab to place exact Wajahat Fabrics products directly on your bed and room photo!
-                    </div>
-                  )}
+                  <div style={{ ...styles.splitDivider, left: `${splitPos}%` }}>
+                    <div style={styles.splitHandle}>↔</div>
+                  </div>
                 </div>
               )}
 
-              {/* VIEW 2: INTERACTIVE ROOM PLACER ("TRY ON MY BED / ROOM") */}
+              {/* VIEW 2: INTERACTIVE ROOM ADJUST & SWAP */}
               {previewTab === 'placer' && (
                 <div style={styles.placerGrid}>
                   <div>
@@ -656,67 +742,26 @@ const RoomStylist = () => {
                       onPointerDown={() => setSelectedLayerId(null)}
                     >
                       <img src={previewSrc} alt="Your Room Base" style={styles.placerBaseImg} draggable={false} />
-
-                      {placedLayers.map((layer) => {
-                        const isSelected = layer.layerId === selectedLayerId;
-                        return (
-                          <div
-                            key={layer.layerId}
-                            onPointerDown={(e) => handleLayerPointerDown(e, layer)}
-                            style={{
-                              position: 'absolute',
-                              left: `${layer.x}%`,
-                              top: `${layer.y}%`,
-                              width: `${layer.widthPct}%`,
-                              transform: `translate(-50%, -50%) rotate(${layer.rotate}deg) scaleY(${layer.scaleY})`,
-                              opacity: layer.opacity,
-                              mixBlendMode: layer.blendMode,
-                              borderRadius: `${layer.radius}px`,
-                              overflow: 'hidden',
-                              cursor: 'grab',
-                              boxShadow: isSelected
-                                ? '0 0 0 3px #0e7a6d, 0 14px 32px rgba(0,0,0,0.4)'
-                                : '0 10px 26px rgba(0,0,0,0.28)',
-                              userSelect: 'none',
-                              touchAction: 'none',
-                              zIndex: isSelected ? 20 : 10
-                            }}
-                          >
-                            <img
-                              src={layer.imageUrl}
-                              alt={layer.product?.name}
-                              style={{ width: '100%', height: 'auto', display: 'block', pointerEvents: 'none' }}
-                              draggable={false}
-                            />
-                            {isSelected && (
-                              <div style={styles.layerTag}>{layer.product?.name}</div>
-                            )}
-                          </div>
-                        );
-                      })}
+                      <RoomSceneLayers
+                        layers={placedLayers}
+                        selectedLayerId={selectedLayerId}
+                        interactive={true}
+                        showTags={showHotspotTags}
+                        onLayerPointerDown={handleLayerPointerDown}
+                      />
                     </div>
 
                     <div style={styles.placerFooterRow}>
                       <span style={{ fontSize: '12.5px', color: '#63564b' }}>
-                        Tip: Drag any product on your photo, select it to resize/tilt onto your bed or window, then download!
+                        Drag any product on your photo, select it to match your wall/bed angle, or add more products!
                       </span>
-                      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                        <button
-                          type="button"
-                          onClick={() => setShowCatalogDrawer((v) => !v)}
-                          style={styles.secondaryBtn}
-                        >
-                          {showCatalogDrawer ? 'Close Store Picker' : '+ Pick Any Store Product'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleDownloadComposite}
-                          disabled={exportingPng}
-                          style={styles.downloadBtn}
-                        >
-                          {exportingPng ? 'Rendering PNG...' : '📸 Download Styled Room'}
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowCatalogDrawer((v) => !v)}
+                        style={styles.secondaryBtn}
+                      >
+                        {showCatalogDrawer ? 'Close Store Picker' : '+ Pick Any Store Product'}
+                      </button>
                     </div>
 
                     {showCatalogDrawer && (
@@ -757,7 +802,7 @@ const RoomStylist = () => {
 
                   {/* Layer Inspector Sidebar */}
                   <div style={styles.inspectorPanel}>
-                    <h3 style={{ margin: '0 0 10px', fontSize: '16px', color: '#1b2b2f' }}>Layer Controls</h3>
+                    <h3 style={{ margin: '0 0 10px', fontSize: '16px', color: '#1b2b2f' }}>3D Fit & Layer Controls</h3>
 
                     {placedLayers.length > 0 && (
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '14px' }}>
@@ -778,7 +823,7 @@ const RoomStylist = () => {
                     )}
 
                     {selectedLayer ? (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '11px' }}>
                         <div style={{ fontSize: '13px', fontWeight: 700, color: '#0e7a6d' }}>
                           Editing: {selectedLayer.product?.name}
                         </div>
@@ -786,9 +831,9 @@ const RoomStylist = () => {
                         <div>
                           <div style={styles.subLabel}>1-Click Smart Fit</div>
                           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
-                            <button type="button" style={styles.presetBtn} onClick={() => applyPresetToSelected('bed')}>🛏️ Fit on Bed</button>
-                            <button type="button" style={styles.presetBtn} onClick={() => applyPresetToSelected('curtain')}>🪟 Fit Curtain</button>
-                            <button type="button" style={styles.presetBtn} onClick={() => applyPresetToSelected('cushion')}>🛋️ Cushion</button>
+                            <button type="button" style={styles.presetBtn} onClick={() => applyPresetToSelected('bed')}>🛏️ Fit Bed</button>
+                            <button type="button" style={styles.presetBtn} onClick={() => applyPresetToSelected('curtain')}>🪟 Fit Window</button>
+                            <button type="button" style={styles.presetBtn} onClick={() => applyPresetToSelected('floor')}>🧶 Fit Floor</button>
                             <button type="button" style={styles.presetBtn} onClick={() => applyPresetToSelected('blend')}>✨ Soft Blend</button>
                           </div>
                         </div>
@@ -797,7 +842,7 @@ const RoomStylist = () => {
                           <span>Width: {Math.round(selectedLayer.widthPct)}%</span>
                           <input
                             type="range"
-                            min="12"
+                            min="10"
                             max="85"
                             value={selectedLayer.widthPct}
                             onChange={(e) => updateSelectedLayer({ widthPct: Number(e.target.value) })}
@@ -805,36 +850,58 @@ const RoomStylist = () => {
                         </label>
 
                         <label style={styles.rangeRow}>
-                          <span>Bed Tilt / Perspective: {selectedLayer.scaleY.toFixed(2)}</span>
+                          <span>3D Wall Angle (Left/Right): {selectedLayer.rotateY || 0}°</span>
+                          <input
+                            type="range"
+                            min="-45"
+                            max="45"
+                            value={selectedLayer.rotateY || 0}
+                            onChange={(e) => updateSelectedLayer({ rotateY: Number(e.target.value) })}
+                          />
+                        </label>
+
+                        <label style={styles.rangeRow}>
+                          <span>Bed / Floor Perspective: {selectedLayer.rotateX || 0}°</span>
+                          <input
+                            type="range"
+                            min="-45"
+                            max="45"
+                            value={selectedLayer.rotateX || 0}
+                            onChange={(e) => updateSelectedLayer({ rotateX: Number(e.target.value) })}
+                          />
+                        </label>
+
+                        <label style={styles.rangeRow}>
+                          <span>Height Stretch: {Number(selectedLayer.scaleY || 1).toFixed(2)}</span>
                           <input
                             type="range"
                             min="0.45"
-                            max="1.25"
+                            max="1.35"
                             step="0.05"
-                            value={selectedLayer.scaleY}
+                            value={selectedLayer.scaleY || 1}
                             onChange={(e) => updateSelectedLayer({ scaleY: Number(e.target.value) })}
                           />
                         </label>
 
                         <label style={styles.rangeRow}>
-                          <span>Rotation: {selectedLayer.rotate}°</span>
+                          <span>Tilt / Rotation: {selectedLayer.rotate || 0}°</span>
                           <input
                             type="range"
                             min="-45"
                             max="45"
-                            value={selectedLayer.rotate}
+                            value={selectedLayer.rotate || 0}
                             onChange={(e) => updateSelectedLayer({ rotate: Number(e.target.value) })}
                           />
                         </label>
 
                         <label style={styles.rangeRow}>
-                          <span>Opacity: {Math.round(selectedLayer.opacity * 100)}%</span>
+                          <span>Opacity: {Math.round((selectedLayer.opacity ?? 0.93) * 100)}%</span>
                           <input
                             type="range"
                             min="0.35"
                             max="1"
                             step="0.05"
-                            value={selectedLayer.opacity}
+                            value={selectedLayer.opacity ?? 0.93}
                             onChange={(e) => updateSelectedLayer({ opacity: Number(e.target.value) })}
                           />
                         </label>
@@ -854,7 +921,7 @@ const RoomStylist = () => {
                               onClick={() => updateSelectedLayer({ blendMode: 'multiply' })}
                               style={{ ...styles.presetBtn, flex: 1, background: selectedLayer.blendMode === 'multiply' ? '#0e7a6d' : '#fff', color: selectedLayer.blendMode === 'multiply' ? '#fff' : '#1b2b2f' }}
                             >
-                              Room Shadow Blend
+                              Shadow Blend
                             </button>
                           </div>
                         </div>
@@ -869,14 +936,14 @@ const RoomStylist = () => {
                       </div>
                     ) : (
                       <div style={{ fontSize: '13px', color: '#6b5d52', lineHeight: 1.55 }}>
-                        Click any placed item on your room photo to resize, tilt, or blend it — or click <b>"+ Place in Room"</b> on any product card below!
+                        Click any product on your room photo to adjust its 3D wall/bed angle, size, or opacity.
                       </div>
                     )}
                   </div>
                 </div>
               )}
 
-              {/* VIEW 3: SIDE-BY-SIDE */}
+              {/* VIEW 3: SIDE-BY-SIDE (SAME EXACT ROOM BEFORE VS AFTER) */}
               {previewTab === 'side' && (
                 <div style={styles.compareGrid}>
                   <div style={styles.compareBox}>
@@ -886,34 +953,16 @@ const RoomStylist = () => {
 
                   <div style={styles.compareBox}>
                     <div style={{ ...styles.compareLabel, background: '#0e7a6d', color: '#fff' }}>
-                      AI Styled Demo Preview
+                      Your Room + Store Products
                     </div>
-                    {demoSrc ? (
-                      <img
-                        src={demoSrc}
-                        alt="AI styled room demo preview"
-                        style={styles.compareImg}
-                        onError={() => setDemoImgFailed(true)}
+                    <div style={{ position: 'relative', width: '100%', height: '380px' }}>
+                      <img src={previewSrc} alt="Your room with store products" style={styles.compareImg} />
+                      <RoomSceneLayers
+                        layers={placedLayers}
+                        interactive={false}
+                        showTags={showHotspotTags}
                       />
-                    ) : (
-                      <div style={styles.moodboardWrap}>
-                        <img src={previewSrc} alt="Room base" style={styles.moodboardBase} />
-                        <div style={styles.moodboardOverlay}>
-                          <div style={styles.moodboardTitle}>Styled Product Overlay Preview</div>
-                          <div style={styles.moodboardItems}>
-                            {(result.recommendations || []).slice(0, 4).map((rec) => {
-                              const thumb = getProductImage(rec.product);
-                              return (
-                                <div key={rec.product._id} style={styles.moodboardChip}>
-                                  {thumb && <img src={thumb} alt={rec.product.name} style={styles.moodboardThumb} />}
-                                  <div style={{ fontSize: '11px', fontWeight: 700, color: '#1b2b2f' }}>{rec.product.name}</div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      </div>
-                    )}
+                    </div>
                   </div>
                 </div>
               )}
@@ -925,7 +974,7 @@ const RoomStylist = () => {
                 <div>
                   <h2 style={styles.sectionTitle}>Recommended From Wajahat Fabrics ({result.recommendations?.length || 0})</h2>
                   <p style={{ margin: '4px 0 0', color: '#63564b', fontSize: '14px' }}>
-                    Every item below is directly from our live store catalog—place it in your room or add to cart!
+                    Every item below is directly from our live store catalog—already previewed in your room above!
                   </p>
                 </div>
                 <button
@@ -977,7 +1026,7 @@ const RoomStylist = () => {
                               onClick={() => handlePlaceProductInRoom(p)}
                               style={styles.placeBtn}
                             >
-                              🛏️ Try in Room
+                              🎛️ Adjust in Room
                             </button>
                           )}
                           <Link to={`/products/${p.slug || p._id}`} style={styles.viewBtn}>
@@ -1006,7 +1055,7 @@ const styles = {
   hero: {
     textAlign: 'center',
     padding: '44px 20px 28px',
-    maxWidth: '840px',
+    maxWidth: '860px',
     margin: '0 auto'
   },
   kicker: {
@@ -1219,7 +1268,7 @@ const styles = {
     alignItems: 'flex-end',
     flexWrap: 'wrap',
     gap: '14px',
-    marginBottom: '20px'
+    marginBottom: '14px'
   },
   modeTabs: {
     display: 'flex',
@@ -1244,7 +1293,7 @@ const styles = {
   splitContainer: {
     position: 'relative',
     width: '100%',
-    height: '460px',
+    height: '470px',
     borderRadius: '18px',
     overflow: 'hidden',
     border: '1px solid #e4d7c7',
@@ -1256,11 +1305,12 @@ const styles = {
   splitBeforeWrap: {
     position: 'absolute',
     inset: 0,
-    overflow: 'hidden'
+    overflow: 'hidden',
+    zIndex: 25
   },
   splitImgFull: {
     width: '100%',
-    height: '460px',
+    height: '470px',
     objectFit: 'cover',
     display: 'block',
     pointerEvents: 'none'
@@ -1273,7 +1323,7 @@ const styles = {
     background: '#ffffff',
     boxShadow: '0 0 12px rgba(0,0,0,0.45)',
     transform: 'translateX(-50%)',
-    zIndex: 5
+    zIndex: 30
   },
   splitHandle: {
     position: 'absolute',
@@ -1302,7 +1352,7 @@ const styles = {
   placerCanvas: {
     position: 'relative',
     width: '100%',
-    height: '460px',
+    height: '470px',
     borderRadius: '18px',
     overflow: 'hidden',
     border: '1px solid #e4d7c7',
@@ -1321,15 +1371,17 @@ const styles = {
     bottom: '6px',
     left: '6px',
     right: '6px',
-    background: 'rgba(15, 31, 32, 0.85)',
+    background: 'rgba(15, 31, 32, 0.86)',
     color: '#fff',
     fontSize: '11px',
     fontWeight: 700,
-    padding: '3px 7px',
+    padding: '3px 8px',
     borderRadius: '6px',
     whiteSpace: 'nowrap',
     overflow: 'hidden',
-    textOverflow: 'ellipsis'
+    textOverflow: 'ellipsis',
+    display: 'flex',
+    justifyContent: 'space-between'
   },
   placerFooterRow: {
     marginTop: '12px',
@@ -1470,7 +1522,7 @@ const styles = {
     position: 'absolute',
     top: '12px',
     left: '12px',
-    zIndex: 4,
+    zIndex: 35,
     padding: '5px 12px',
     borderRadius: '999px',
     background: 'rgba(255,255,255,0.92)',
@@ -1480,55 +1532,9 @@ const styles = {
   },
   compareImg: {
     width: '100%',
-    height: '340px',
+    height: '380px',
     objectFit: 'cover',
     display: 'block'
-  },
-  moodboardWrap: {
-    position: 'relative',
-    height: '340px',
-    overflow: 'hidden'
-  },
-  moodboardBase: {
-    width: '100%',
-    height: '100%',
-    objectFit: 'cover',
-    filter: 'brightness(0.75) saturate(1.1)'
-  },
-  moodboardOverlay: {
-    position: 'absolute',
-    inset: 0,
-    padding: '48px 16px 16px',
-    display: 'flex',
-    flexDirection: 'column',
-    justifyContent: 'flex-end',
-    background: 'linear-gradient(180deg, transparent 20%, rgba(18,28,30,0.8) 100%)'
-  },
-  moodboardTitle: {
-    color: '#fff',
-    fontWeight: 700,
-    fontSize: '13px',
-    marginBottom: '10px'
-  },
-  moodboardItems: {
-    display: 'grid',
-    gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-    gap: '8px'
-  },
-  moodboardChip: {
-    background: 'rgba(255,255,255,0.95)',
-    borderRadius: '10px',
-    padding: '6px',
-    display: 'flex',
-    alignItems: 'center',
-    gap: '8px'
-  },
-  moodboardThumb: {
-    width: '38px',
-    height: '38px',
-    borderRadius: '6px',
-    objectFit: 'cover',
-    flexShrink: 0
   },
   productsSection: {
     background: '#fff',

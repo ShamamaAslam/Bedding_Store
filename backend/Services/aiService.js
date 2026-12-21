@@ -17,8 +17,9 @@ const getGroqClient = () => {
 const GEMINI_MODELS_BY_PRIORITY = [
   ...(process.env.GEMINI_MODEL ? [process.env.GEMINI_MODEL.trim()] : []),
   'gemini-3.8-flash',
+  'gemini-2.5-flash',
+  'gemini-3.5-flash',
   'gemini-3.5-flash-lite',
-  'gemini-4-hydrogen',
   'gemini-3.6-flash'
 ];
 
