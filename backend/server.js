@@ -72,13 +72,19 @@ app.get('/uploads/:filename', async (req, res, next) => {
     const buffer = Buffer.isBuffer(imageDoc.data) ? imageDoc.data : Buffer.from(imageDoc.data.buffer || imageDoc.data);
     res.set('Content-Type', imageDoc.contentType || 'image/jpeg');
     res.set('Cache-Control', 'public, max-age=31536000, immutable');
+    res.set('Access-Control-Allow-Origin', '*');
+    res.set('Cross-Origin-Resource-Policy', 'cross-origin');
     return res.send(buffer);
   } catch (err) {
     return next();
   }
 });
 
-app.use('/uploads', express.static(uploadsDir));
+app.use('/uploads', (req, res, next) => {
+  res.set('Access-Control-Allow-Origin', '*');
+  res.set('Cross-Origin-Resource-Policy', 'cross-origin');
+  next();
+}, express.static(uploadsDir));
 
 app.use('/api/auth', authRoutes);
 app.use('/api/categories', categoryRoutes);

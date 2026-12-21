@@ -164,6 +164,23 @@ const Home = () => {
     <motion.div style={styles.page} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.5 }}>
       <HeroSlider />
 
+      {/* Featured AI Room Stylist Showcase */}
+      <div style={styles.stylistBanner}>
+        <div style={styles.stylistBannerText}>
+          <div style={styles.stylistKicker}>✨ NEW: FREE AI ROOM & BED STYLING STUDIO</div>
+          <h2 style={styles.stylistTitle}>Upload Your Room Photo — Try Our Bedding Live</h2>
+          <p style={styles.stylistDesc}>
+            See tailored Wajahat Fabrics bedsheets, velvet curtains & cushions matched to your room lighting,
+            compare Before/After with a split slider, and place products directly onto your bed before ordering.
+          </p>
+        </div>
+        <div style={styles.stylistBannerCta}>
+          <Link to="/room-stylist" style={styles.stylistBtn} className="premium-button">
+            ✨ Launch AI Room Stylist →
+          </Link>
+        </div>
+      </div>
+
       <div style={styles.section}>
         <h2 style={styles.sectionTitle}>Shop by Category</h2>
         {error && (
@@ -559,6 +576,55 @@ const styles = {
     textTransform: 'uppercase',
     color: '#f2b88a',
     marginBottom: '8px'
+  },
+  stylistBanner: {
+    margin: '24px clamp(14px, 3.2vw, 42px) 6px',
+    padding: '26px clamp(18px, 3vw, 34px)',
+    borderRadius: '24px',
+    background: 'linear-gradient(125deg, #0d3b36 0%, #0e7a6d 55%, #b86224 100%)',
+    color: '#ffffff',
+    display: 'flex',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: '20px',
+    boxShadow: '0 18px 40px rgba(13, 59, 54, 0.22)'
+  },
+  stylistBannerText: {
+    maxWidth: '720px'
+  },
+  stylistKicker: {
+    fontSize: '11px',
+    fontWeight: 800,
+    letterSpacing: '1.6px',
+    color: '#f4d3b0',
+    marginBottom: '6px'
+  },
+  stylistTitle: {
+    margin: '0 0 8px',
+    fontFamily: 'Playfair Display, serif',
+    fontSize: 'clamp(22px, 3.2vw, 32px)',
+    lineHeight: 1.15
+  },
+  stylistDesc: {
+    margin: 0,
+    fontSize: '14.5px',
+    lineHeight: 1.55,
+    color: 'rgba(255,255,255,0.9)'
+  },
+  stylistBannerCta: {
+    flexShrink: 0
+  },
+  stylistBtn: {
+    display: 'inline-block',
+    padding: '13px 24px',
+    borderRadius: '999px',
+    background: '#ffffff',
+    color: '#0d3b36',
+    fontWeight: 800,
+    fontSize: '14.5px',
+    textDecoration: 'none',
+    boxShadow: '0 10px 24px rgba(0,0,0,0.18)'
   }
 };
 
