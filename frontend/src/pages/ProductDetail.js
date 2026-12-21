@@ -456,10 +456,11 @@ const ProductDetail = () => {
                   ⤢
                 </button>
                 <img
+                  key={`${productImageUrl}-${selectedColor}`}
                   src={productImageUrl}
                   alt={product.name}
                   style={styles.productImg}
-                  className="zoom-target"
+                  className="zoom-target product-image-reveal"
                   onClick={openLightbox}
                 />
                 <span style={styles.zoomPlus} className="zoom-plus-icon">+</span>
@@ -531,7 +532,14 @@ const ProductDetail = () => {
                 <p style={styles.optionLabel}>Color: <b>{selectedColor}</b></p>
                 <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
                   {product.colors.map(c => (
-                    <button key={c} style={{ ...styles.optionBtn, border: selectedColor === c ? '2px solid #e94560' : '2px solid #ddd' }} onClick={() => handleColorSelect(c)}>
+                    <button
+                      key={c}
+                      type="button"
+                      className={`product-option${selectedColor === c ? ' is-selected' : ''}`}
+                      aria-pressed={selectedColor === c}
+                      style={styles.optionBtn}
+                      onClick={() => handleColorSelect(c)}
+                    >
                       {c}
                     </button>
                   ))}
@@ -545,7 +553,14 @@ const ProductDetail = () => {
                 <p style={styles.optionLabel}>Size: <b>{selectedSize}</b></p>
                 <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
                   {product.sizes.map(sz => (
-                    <button key={sz} style={{ ...styles.optionBtn, border: selectedSize === sz ? '2px solid #e94560' : '2px solid #ddd' }} onClick={() => setSelectedSize(sz)}>
+                    <button
+                      key={sz}
+                      type="button"
+                      className={`product-option${selectedSize === sz ? ' is-selected' : ''}`}
+                      aria-pressed={selectedSize === sz}
+                      style={styles.optionBtn}
+                      onClick={() => setSelectedSize(sz)}
+                    >
                       {sz} - Rs.{getEffectivePrice(product, sz)}
                     </button>
                   ))}

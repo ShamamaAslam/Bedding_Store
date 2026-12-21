@@ -67,18 +67,18 @@ Add these in Render for the `backend` service.
 
 | Variable | Example Value | Purpose |
 | --- | --- | --- |
-| `MONGO_URI` | `mongodb+srv://user:pass@cluster.mongodb.net/dbname` | MongoDB Atlas connection string |
+| `MONGO_URI` | `mongodb+srv://<username>:<password>@<cluster>/<database>` | MongoDB Atlas connection string |
 | `JWT_SECRET` | `your-strong-secret` | Customer JWT signing secret |
 | `ADMIN_JWT_SECRET` | `your-separate-admin-secret` | Separate JWT secret for the isolated `/admin` portal |
-| `ADMIN_USERNAME` | `wajahat_admin` | Initial admin username for `/admin/login` |
-| `ADMIN_PASSWORD` | `StrongPass!123` | Initial admin password (min 8 chars, upper+lower+number/symbol) |
-| `FRONTEND_URL` | `https://bedding-store-zeta.vercel.app` | Allowed CORS origin & email verification/reset base URL |
-| `BACKEND_URL` | `https://bedding-store.onrender.com` | Public backend URL (used for unsubscribe links & AI room preview) |
-| `BREVO_API_KEY` | `xkeysib-...` | Brevo REST API v3 key for verification & offer emails |
+| `ADMIN_USERNAME` | `your-admin-username` | Initial admin username for `/admin/login` |
+| `ADMIN_PASSWORD` | `your-strong-admin-password` | Initial admin password (min 8 chars, upper+lower+number/symbol) |
+| `FRONTEND_URL` | `https://your-vercel-app.vercel.app` | Allowed CORS origin & email verification/reset base URL |
+| `BACKEND_URL` | `https://your-backend.onrender.com` | Public backend URL (used for unsubscribe links & AI room preview) |
+| `BREVO_API_KEY` | `your-brevo-api-key` | Brevo REST API v3 key for verification & offer emails |
 | `BREVO_SENDER_EMAIL` | `verified@yourdomain.com` | Verified sender email in Brevo dashboard |
 | `BREVO_SENDER_NAME` | `Wajahat Fabrics` | Sender display name |
-| `GEMINI_API_KEY` | `AIza...` | Gemini API key (chat & vision fallback) |
-| `GROQ_API_KEY` | `gsk_...` | Groq API key (fast tool-calling chat & vision room stylist) |
+| `GEMINI_API_KEY` | `your-gemini-api-key` | Gemini API key (chat & vision fallback) |
+| `GROQ_API_KEY` | `your-groq-api-key` | Groq API key (fast tool-calling chat & vision room stylist) |
 | `STRIPE_SECRET_KEY` | `sk_test_...` | Stripe secret key for backend payment APIs |
 | `PORT` | `10000` | Optional, Render sets the port automatically |
 

@@ -5,6 +5,7 @@ const {
   decrementProductStock,
   sendOrderConfirmationEmail
 } = require('../Utils/orderHelper');
+const { sendOrderConfirmation, sendOrderStatusUpdate } = require('../Services/whatsappService');
 
 // Create new order
 const createOrder = async (req, res) => {
@@ -20,7 +21,8 @@ const createOrder = async (req, res) => {
       marketingSource,
       checkoutSessionId,
       couponCode,
-      discountPercent
+      discountPercent,
+      whatsappOptIn
     } = req.body;
 
     if (!items || items.length === 0) {
@@ -68,6 +70,7 @@ const createOrder = async (req, res) => {
       items: verifiedItems,
       totalAmount: calculatedAmountData.payableTotal, // Securely calculated total
       shippingAddress,
+      whatsappOptIn: whatsappOptIn === true,
       paymentMethod,
       marketingSource: marketingSource || 'direct',
       checkoutSessionId: checkoutSessionId || '',
@@ -80,6 +83,9 @@ const createOrder = async (req, res) => {
     // 3. Send Transactional Confirmation Email (for COD orders immediately)
     if (paymentMethod === 'COD') {
       sendOrderConfirmationEmail(order, req.user.email).catch(console.error);
+      sendOrderConfirmation(order).catch((error) => {
+        console.error('WhatsApp order confirmation failed:', error.message);
+      });
     }
 
     res.status(201).json({
@@ -179,6 +185,13 @@ const getAllOrders = async (req, res) => {
 const updateOrderStatus = async (req, res) => {
   try {
     const { orderStatus, trackingNumber, returnReason, isDefective, refundAmount } = req.body;
+    const existingOrder = await Order.findById(req.params.id).select('orderStatus paymentMethod paymentStatus');
+    if (!existingOrder) {
+      return res.status(404).json({
+        success: false,
+        message: 'Order not found'
+      });
+    }
 
     const updateData = { orderStatus, trackingNumber };
 
@@ -203,9 +216,7 @@ const updateOrderStatus = async (req, res) => {
     }
 
     if (orderStatus === 'Delivered') {
-      const existingOrder = await Order.findById(req.params.id).select('paymentMethod paymentStatus');
-
-      if (existingOrder?.paymentMethod === 'COD' && existingOrder.paymentStatus === 'Pending') {
+      if (existingOrder.paymentMethod === 'COD' && existingOrder.paymentStatus === 'Pending') {
         updateData.paymentStatus = 'Paid';
       }
     }
@@ -215,7 +226,7 @@ const updateOrderStatus = async (req, res) => {
       updateData,
       { new: true }
     );
-    
+
     if (!order) {
       return res.status(404).json({
         success: false,
@@ -223,6 +234,12 @@ const updateOrderStatus = async (req, res) => {
       });
     }
     
+    if (order.whatsappOptIn && orderStatus && existingOrder.orderStatus !== orderStatus) {
+      sendOrderStatusUpdate(order).catch((error) => {
+        console.error('WhatsApp order status notification failed:', error.message);
+      });
+    }
+
     res.json({
       success: true,
       message: 'Order status updated',

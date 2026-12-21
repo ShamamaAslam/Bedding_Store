@@ -214,6 +214,12 @@ const runLocalFallback = async (text, messages) => {
         keyword = keyword.replace(new RegExp(`\\b${phrase}\\b`, 'gi'), '');
       });
 
+      // Strip color/shade descriptors so they do not interfere with product keyword search
+      const shadeKeywords = ['light', 'dark', 'color', 'colors', 'colour', 'colours', 'shade', 'shades'];
+      shadeKeywords.forEach(kw => {
+        keyword = keyword.replace(new RegExp(`\\b${kw}\\b`, 'gi'), '');
+      });
+
       keyword = keyword.replace(/under|below|above|pkr|rs|\d+/gi, '').replace(/\s+/g, ' ').trim();
 
       const searchRes = await dbFunctions.searchProducts({ keyword: keyword || undefined, category, color, maxPrice });

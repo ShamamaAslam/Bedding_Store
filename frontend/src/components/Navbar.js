@@ -61,7 +61,7 @@ const Navbar = () => {
         {/* Mobile Center: Brand Identity */}
         <Link to="/" style={styles.brandMobile} className="premium-link" onClick={() => setMobileMenuOpen(false)}>
           <div style={styles.brandLogoShellMobile}>
-            <img src={`${publicUrl}/brand-logo.png`} alt="WF Logo" style={styles.brandLogo} />
+            <img src={`${publicUrl}/brand-logo.png`} alt="WF Logo" className="brand-logo-mark" style={styles.brandLogo} />
           </div>
           <span style={styles.brandTitleMobile}>WF Bedding</span>
         </Link>
@@ -69,7 +69,7 @@ const Navbar = () => {
         {/* Mobile Right: Cart Icon */}
         <Link to="/cart" style={styles.cartBtnMobile} className="premium-button" onClick={() => setMobileMenuOpen(false)}>
           🛒
-          {totalItems > 0 && <span style={styles.badgeMobile}>{totalItems}</span>}
+          {totalItems > 0 && <span key={totalItems} className="cart-count-pop" style={styles.badgeMobile}>{totalItems}</span>}
         </Link>
 
         {/* Mobile Menu Dropdown Overlay */}
@@ -112,7 +112,7 @@ const Navbar = () => {
     <nav style={navStyle}>
       <Link to="/" style={styles.brand} className="premium-link" aria-label="Wajahat Fabrics Home">
         <div style={styles.brandLogoShell}>
-          <img src={`${publicUrl}/brand-logo.png`} alt="Wajahat Fabrics" style={styles.brandLogo} />
+          <img src={`${publicUrl}/brand-logo.png`} alt="Wajahat Fabrics" className="brand-logo-mark" style={styles.brandLogo} />
         </div>
         <div style={styles.brandTextWrap}>
           <span style={styles.brandTitle}>Wajahat Fabrics</span>
@@ -136,7 +136,7 @@ const Navbar = () => {
         {/* Cart */}
         <Link to="/cart" style={styles.cartBtn} className="premium-button">
           Cart
-          {totalItems > 0 && <span style={styles.badge}>{totalItems}</span>}
+          {totalItems > 0 && <span key={totalItems} className="cart-count-pop" style={styles.badge}>{totalItems}</span>}
         </Link>
 
         {user ? (

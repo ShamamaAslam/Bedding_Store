@@ -7,6 +7,7 @@ const {
   decrementProductStock,
   sendOrderConfirmationEmail
 } = require('../Utils/orderHelper');
+const { sendOrderConfirmation } = require('../Services/whatsappService');
 
 // Helper to check if a key is a placeholder
 const isPlaceholder = (key) => {
@@ -84,6 +85,7 @@ const createPayfastSession = async (req, res) => {
       items: calculatedAmountData.verifiedItems,
       totalAmount: calculatedAmountData.payableTotal,
       shippingAddress: orderPayload.shippingAddress,
+      whatsappOptIn: orderPayload.whatsappOptIn === true,
       paymentMethod: 'Card', // Map to Card
       paymentStatus: 'Pending',
       marketingSource: orderPayload.marketingSource || 'direct',
@@ -141,6 +143,7 @@ const verifyPayfastSession = async (req, res) => {
     }
 
     if (paymentStatus === 'Paid') {
+      const alreadyPaid = order.paymentStatus === 'Paid';
       order.paymentStatus = 'Paid';
       order.stripePaymentId = paymentId || `payfast_${Date.now()}`;
       
@@ -162,6 +165,11 @@ const verifyPayfastSession = async (req, res) => {
       const userEmail = populatedOrder.user?.email || req.user?.email;
       if (userEmail) {
         sendOrderConfirmationEmail(order, userEmail).catch(console.error);
+      }
+      if (!alreadyPaid) {
+        sendOrderConfirmation(order).catch((error) => {
+          console.error('WhatsApp order confirmation failed:', error.message);
+        });
       }
 
       return res.json({ success: true, message: 'Order marked as paid', order });

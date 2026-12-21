@@ -1,7 +1,8 @@
-// Server v6 — Suppress bulleted lists in product AI greeting
+// Server v7 — gzip compression + cache headers for performance
 const express = require('express');
 const mongoose = require('mongoose');
 const cors = require('cors');
+const compression = require('compression');
 const fs = require('fs');
 const path = require('path');
 require('dotenv').config();
@@ -14,6 +15,7 @@ const paymentRoutes = require('./Routes/PaymentRoutes');
 const assistantRoutes = require('./Routes/AssistantRoutes');
 const analyticsRoutes = require('./Routes/AnalyticsRoutes');
 const contactRoutes = require('./Routes/ContactRoutes');
+const whatsappRoutes = require('./Routes/WhatsappRoutes');
 const adminRoutes = require('./Routes/AdminRoute');
 const emailCampaignRoutes = require('./Routes/EmailCampaignRoutes');
 const roomStylistRoutes = require('./Routes/RoomStylistRoutes');
@@ -55,6 +57,15 @@ app.use(cors({
   },
   credentials: true
 }));
+// Gzip compress all API responses (reduces sizes ~70%)
+app.use(compression());
+
+// WAHA signs the original JSON bytes, so this route must run before express.json().
+app.use(
+  '/api/whatsapp/webhook',
+  express.raw({ type: 'application/json', limit: '1mb' }),
+  whatsappRoutes
+);
 app.use(express.json());
 
 // Serve uploaded images from MongoDB first (persists across Render restarts),
@@ -80,12 +91,15 @@ app.get('/uploads/:filename', async (req, res, next) => {
   }
 });
 
+// Cache local uploaded images for 30 days when no MongoDB copy exists.
 app.use('/uploads', (req, res, next) => {
   res.set('Access-Control-Allow-Origin', '*');
   res.set('Cross-Origin-Resource-Policy', 'cross-origin');
   next();
-}, express.static(uploadsDir));
-
+}, express.static(uploadsDir, {
+  maxAge: '30d',
+  immutable: true
+}));
 app.use('/api/auth', authRoutes);
 app.use('/api/categories', categoryRoutes);
 app.use('/api/products', productRoutes);

@@ -290,6 +290,7 @@
   padding: 8px 12px;
   font-size: 12px;
   font-weight: 700;
+  animation: productsToastIn 0.32s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
 .products-error {
@@ -390,6 +391,11 @@
 
 .quick-btn:active {
   transform: scale(0.98);
+}
+
+.quick-btn:focus-visible {
+  outline: 3px solid rgba(15, 127, 114, 0.45);
+  outline-offset: 3px;
 }
 
 .sale-badge {
@@ -551,6 +557,29 @@
 @keyframes badgePop {
   0% { opacity: 0; transform: translateY(-8px) scale(0.88); }
   100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes productsToastIn {
+  from { opacity: 0; transform: translateY(-6px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@media (hover: none), (pointer: coarse) {
+  .quick-actions {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .product-card,
+  .product-image,
+  .quick-actions,
+  .quick-btn,
+  .products-toast {
+    animation: none;
+    transition: none;
+  }
 }
 
 @media (max-width: 960px) {
