@@ -29,46 +29,44 @@ const DEFAULT_SLIDES = [
   }
 ];
 
-const AUTO_SLIDE_MS = 2800;
-const ANIMATION_DURATION = 0.45;
+const AUTO_SLIDE_MS = 4000;
+const ANIMATION_DURATION = 0.4;
 
 const slideVariants = {
   enter: () => ({
     opacity: 0,
-    scale: 1.02,
-    zIndex: 1
+    x: '4%'
   }),
   center: {
     opacity: 1,
-    scale: 1,
-    zIndex: 1
+    x: 0
   },
   exit: () => ({
-    opacity: 1,
-    zIndex: 0
+    opacity: 0,
+    x: '-4%'
   })
 };
 
 const textVariants = {
-  hidden: { opacity: 0, y: 16 },
+  hidden: { opacity: 0, y: 24 },
   visible: {
     opacity: 1,
     y: 0,
     transition: {
-      duration: 0.35,
+      duration: 0.55,
       ease: [0.22, 1, 0.36, 1],
-      delayChildren: 0.04,
-      staggerChildren: 0.05
+      delayChildren: 0.1,
+      staggerChildren: 0.08
     }
   }
 };
 
 const itemVariants = {
-  hidden: { opacity: 0, y: 16 },
+  hidden: { opacity: 0, y: 24 },
   visible: {
     opacity: 1,
     y: 0,
-    transition: { duration: 0.25, ease: [0.22, 1, 0.36, 1] }
+    transition: { duration: 0.3, ease: [0.22, 1, 0.22, 1] }
   }
 };
 
@@ -127,14 +125,14 @@ const HeroSlider = ({
   return (
     <section className="relative h-[100vh] min-h-[80vh] w-full overflow-hidden bg-black text-white">
       <div className="relative h-full w-full overflow-hidden">
-        <AnimatePresence initial={false}>
+        <AnimatePresence initial={false} mode="wait">
           <motion.div
             key={activeIndex}
             variants={slideVariants}
             initial="enter"
             animate="center"
             exit="exit"
-            transition={{ duration: ANIMATION_DURATION, ease: [0.22, 1, 0.36, 1] }}
+            transition={{ duration: ANIMATION_DURATION, ease: [0.24, 0.2, 0.2, 1] }}
             className="absolute inset-0 will-change-opacity"
             aria-label={currentSlide.alt}
           >
