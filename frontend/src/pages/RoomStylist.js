@@ -11,18 +11,18 @@ const DEFAULT_STYLE_PRESETS = ['Luxury Modern', 'Warm Neutral', 'Royal Classic',
 const inferLayerPreset = (product) => {
   const cat = String(product?.category?.name || '').toLowerCase();
   if (cat.includes('curtain')) {
-    return { targetZone: 'window', x: 24, y: 43, widthPct: 20, scaleY: 1.12, rotate: 0, rotateY: 18, rotateX: 0, opacity: 0.94, blendMode: 'normal', radius: 8 };
+    return { targetZone: 'window', x: 22, y: 44, widthPct: 24, heightPct: 46, scaleY: 1.0, rotate: 0, rotateY: 20, rotateX: 0, opacity: 0.92, blendMode: 'normal', radius: 4 };
   }
   if (cat.includes('pillow') || cat.includes('cushion')) {
-    return { targetZone: 'bed', x: 48, y: 52, widthPct: 16, scaleY: 0.95, rotate: -5, rotateY: 0, rotateX: 8, opacity: 0.96, blendMode: 'normal', radius: 14 };
+    return { targetZone: 'bed', x: 48, y: 50, widthPct: 14, heightPct: 16, scaleY: 0.95, rotate: -4, rotateY: 0, rotateX: 10, opacity: 0.94, blendMode: 'normal', radius: 10 };
   }
   if (cat.includes('prayer') || cat.includes('mat') || cat.includes('rug')) {
-    return { targetZone: 'floor', x: 50, y: 76, widthPct: 36, scaleY: 0.62, rotate: -3, rotateY: 0, rotateX: 30, opacity: 0.92, blendMode: 'multiply', radius: 12 };
+    return { targetZone: 'floor', x: 50, y: 76, widthPct: 38, heightPct: 26, scaleY: 0.72, rotate: -4, rotateY: 0, rotateX: 35, opacity: 0.9, blendMode: 'multiply', radius: 6 };
   }
   if (cat.includes('sofa') || cat.includes('throw')) {
-    return { targetZone: 'sofa', x: 55, y: 66, widthPct: 34, scaleY: 0.78, rotate: 0, rotateY: 0, rotateX: 16, opacity: 0.93, blendMode: 'normal', radius: 12 };
+    return { targetZone: 'sofa', x: 54, y: 64, widthPct: 36, heightPct: 26, scaleY: 0.85, rotate: 0, rotateY: 0, rotateX: 16, opacity: 0.92, blendMode: 'normal', radius: 8 };
   }
-  return { targetZone: 'bed', x: 55, y: 64, widthPct: 40, scaleY: 0.72, rotate: -2, rotateY: 0, rotateX: 20, opacity: 0.93, blendMode: 'normal', radius: 14 };
+  return { targetZone: 'bed', x: 54, y: 62, widthPct: 44, heightPct: 32, scaleY: 0.82, rotate: -2, rotateY: 0, rotateX: 18, opacity: 0.92, blendMode: 'normal', radius: 8 };
 };
 
 const createLayerFromRecommendation = (rec, existingCount = 0) => {
@@ -38,6 +38,7 @@ const createLayerFromRecommendation = (rec, existingCount = 0) => {
     x: p?.xPct ?? fallback.x,
     y: p?.yPct ?? fallback.y,
     widthPct: p?.widthPct ?? fallback.widthPct,
+    heightPct: p?.heightPct ?? fallback.heightPct,
     scaleY: p?.scaleY ?? fallback.scaleY,
     rotate: p?.rotateDeg ?? fallback.rotate,
     rotateY: p?.rotateYDeg ?? fallback.rotateY,
@@ -83,11 +84,18 @@ const loadCorsImage = async (src) => {
   }
 };
 
+const getLayerEdgeMask = (targetZone) => {
+  if (targetZone === 'window') {
+    return 'linear-gradient(to right, transparent 0%, #000 8%, #000 92%, transparent 100%)';
+  }
+  return 'radial-gradient(ellipse 92% 88% at 50% 50%, #000 62%, rgba(0,0,0,0.55) 84%, transparent 100%)';
+};
+
 const RoomSceneLayers = ({
   layers = [],
   selectedLayerId = null,
   interactive = false,
-  showTags = true,
+  showTags = false,
   onLayerPointerDown
 }) => (
   <>
@@ -101,25 +109,31 @@ const RoomSceneLayers = ({
         `rotate(${layer.rotate || 0}deg)`,
         `scaleY(${layer.scaleY || 1})`
       ].join(' ');
+      const edgeMask = isSelected ? 'none' : getLayerEdgeMask(layer.targetZone);
 
       return (
         <div
           key={layer.layerId}
+          title={layer.product?.name}
           onPointerDown={interactive && onLayerPointerDown ? (e) => onLayerPointerDown(e, layer) : undefined}
           style={{
             position: 'absolute',
             left: `${layer.x}%`,
             top: `${layer.y}%`,
             width: `${layer.widthPct}%`,
+            ...(layer.heightPct ? { height: `${layer.heightPct}%` } : {}),
             transform: transformStr,
             opacity: layer.opacity,
             mixBlendMode: layer.blendMode || 'normal',
-            borderRadius: `${layer.radius || 12}px`,
+            borderRadius: `${layer.radius || 4}px`,
             overflow: 'hidden',
             cursor: interactive ? 'grab' : 'default',
             boxShadow: isSelected
-              ? '0 0 0 3px #0e7a6d, 0 18px 36px rgba(0,0,0,0.45)'
-              : '0 14px 28px rgba(0,0,0,0.34)',
+              ? '0 0 0 2.5px #0e7a6d, 0 12px 24px rgba(0,0,0,0.3)'
+              : 'none',
+            WebkitMaskImage: edgeMask,
+            maskImage: edgeMask,
+            filter: 'brightness(0.95) contrast(1.03)',
             userSelect: 'none',
             touchAction: interactive ? 'none' : 'auto',
             pointerEvents: interactive ? 'auto' : 'none',
@@ -129,7 +143,14 @@ const RoomSceneLayers = ({
           <img
             src={layer.imageUrl}
             alt={layer.product?.name}
-            style={{ width: '100%', height: 'auto', display: 'block', pointerEvents: 'none' }}
+            style={{
+              width: '100%',
+              height: layer.heightPct ? '100%' : 'auto',
+              objectFit: 'cover',
+              objectPosition: 'center',
+              display: 'block',
+              pointerEvents: 'none'
+            }}
             draggable={false}
           />
           {showTags && (
@@ -165,7 +186,7 @@ const RoomStylist = () => {
   // Exact-Room Studio States
   const [previewTab, setPreviewTab] = useState('split'); // 'split' | 'placer' | 'side'
   const [splitPos, setSplitPos] = useState(45);
-  const [showHotspotTags, setShowHotspotTags] = useState(true);
+  const [showHotspotTags, setShowHotspotTags] = useState(false);
   const [placedLayers, setPlacedLayers] = useState([]);
   const [selectedLayerId, setSelectedLayerId] = useState(null);
   const [exportingPng, setExportingPng] = useState(false);
@@ -250,9 +271,10 @@ const RoomStylist = () => {
       if (res.data?.success) {
         setResult(res.data);
         const recs = Array.isArray(res.data.recommendations) ? res.data.recommendations : [];
-        const initialLayers = recs
-          .filter((r) => r?.product && getProductImage(r.product))
-          .map((r, idx) => createLayerFromRecommendation(r, idx));
+        const withImages = recs.filter((r) => r?.product && getProductImage(r.product));
+        const sceneRecs = withImages.filter((r) => r.placeInScene !== false);
+        const chosenForScene = sceneRecs.length > 0 ? sceneRecs : withImages.slice(0, 1);
+        const initialLayers = chosenForScene.map((r, idx) => createLayerFromRecommendation(r, idx));
         setPlacedLayers(initialLayers);
         setSelectedLayerId(initialLayers[0]?.layerId || null);
         setPreviewTab('split');
@@ -325,11 +347,11 @@ const RoomStylist = () => {
   const applyPresetToSelected = (presetType) => {
     if (!selectedLayerId) return;
     if (presetType === 'bed') {
-      updateSelectedLayer({ x: 54, y: 65, widthPct: 44, scaleY: 0.72, rotate: -2, rotateY: 0, rotateX: 20, opacity: 0.93, blendMode: 'normal', radius: 14 });
+      updateSelectedLayer({ targetZone: 'bed', x: 54, y: 62, widthPct: 44, heightPct: 32, scaleY: 0.82, rotate: -2, rotateY: 0, rotateX: 18, opacity: 0.92, blendMode: 'normal', radius: 8 });
     } else if (presetType === 'curtain') {
-      updateSelectedLayer({ x: 24, y: 43, widthPct: 20, scaleY: 1.12, rotate: 0, rotateY: 18, rotateX: 0, opacity: 0.94, blendMode: 'normal', radius: 8 });
+      updateSelectedLayer({ targetZone: 'window', x: 22, y: 44, widthPct: 24, heightPct: 46, scaleY: 1.0, rotate: 0, rotateY: 20, rotateX: 0, opacity: 0.92, blendMode: 'normal', radius: 4 });
     } else if (presetType === 'floor') {
-      updateSelectedLayer({ x: 50, y: 76, widthPct: 38, scaleY: 0.62, rotate: -3, rotateY: 0, rotateX: 30, opacity: 0.92, blendMode: 'multiply', radius: 12 });
+      updateSelectedLayer({ targetZone: 'floor', x: 50, y: 76, widthPct: 38, heightPct: 26, scaleY: 0.72, rotate: -3, rotateY: 0, rotateX: 32, opacity: 0.9, blendMode: 'multiply', radius: 6 });
     } else if (presetType === 'blend') {
       updateSelectedLayer({ blendMode: 'multiply', opacity: 0.86 });
     }
@@ -415,7 +437,9 @@ const RoomStylist = () => {
         const aspect = layerImg.naturalHeight && layerImg.naturalWidth
           ? layerImg.naturalHeight / layerImg.naturalWidth
           : 0.75;
-        const targetH = targetW * aspect * (layer.scaleY || 1);
+        const targetH = layer.heightPct
+          ? (layer.heightPct / 100) * canvas.height * (layer.scaleY || 1)
+          : targetW * aspect * (layer.scaleY || 1);
         const cx = (layer.x / 100) * canvas.width;
         const cy = (layer.y / 100) * canvas.height;
 
@@ -428,9 +452,6 @@ const RoomStylist = () => {
         ctx.transform(1, skewY, skewX, 1, 0, 0);
         ctx.globalAlpha = layer.opacity ?? 0.92;
         ctx.globalCompositeOperation = layer.blendMode === 'multiply' ? 'multiply' : 'source-over';
-        ctx.shadowColor = 'rgba(0, 0, 0, 0.3)';
-        ctx.shadowBlur = 18;
-        ctx.shadowOffsetY = 8;
 
         const r = Math.min(layer.radius || 12, targetW / 4, targetH / 4);
         const x0 = -targetW / 2;
