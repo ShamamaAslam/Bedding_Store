@@ -1,15 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { useLocation } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
+import { Link, useLocation } from 'react-router-dom';
 import { useCart } from '../context/CartContext';
 import SearchBar from './SearchBar';
 
 const Navbar = () => {
   const publicUrl = process.env.PUBLIC_URL || '';
-  const { user, logout } = useAuth();
   const { totalItems } = useCart();
-  const navigate = useNavigate();
   const location = useLocation();
   const [scrolled, setScrolled] = useState(false);
   const [isMobile, setIsMobile] = useState(window.innerWidth < 768);
@@ -34,11 +30,6 @@ const Navbar = () => {
   }, []);
 
   const overlayMode = location.pathname === '/' && !scrolled;
-
-  const handleLogout = () => {
-    logout();
-    navigate('/');
-  };
 
   const navStyle = {
     ...styles.nav,
@@ -85,15 +76,6 @@ const Navbar = () => {
               <div style={styles.mobileLinksList}>
                 <Link to="/products" style={styles.mobileNavLink} onClick={() => setMobileMenuOpen(false)}>🛍️ Shop Products</Link>
                 <Link to="/room-stylist" style={styles.mobileNavLink} onClick={() => setMobileMenuOpen(false)}>✨ AI Room Stylist</Link>
-                
-                {user && (
-                  <>
-                    <Link to="/wishlist" style={styles.mobileNavLink} onClick={() => setMobileMenuOpen(false)}>♡ My Wishlist</Link>
-                    <Link to="/profile" style={styles.mobileNavLink} onClick={() => setMobileMenuOpen(false)}>📦 My Orders</Link>
-                    <span style={styles.mobileUsername}>Logged in as: <b>{user.name}</b></span>
-                    <button style={styles.mobileLogoutBtn} onClick={() => { setMobileMenuOpen(false); handleLogout(); }}>Logout</button>
-                  </>
-                )}
               </div>
             </div>
           </div>
@@ -121,25 +103,11 @@ const Navbar = () => {
         <Link to="/products" style={styles.link} className="premium-link">Products</Link>
         <Link to="/room-stylist" style={styles.link} className="premium-link">✨ AI Room Stylist</Link>
 
-        {user && (
-          <>
-            <Link to="/wishlist" style={styles.link} className="premium-link">♡ Wishlist</Link>
-            <Link to="/profile" style={styles.link} className="premium-link">My Orders</Link>
-          </>
-        )}
-
         {/* Cart */}
         <Link to="/cart" style={styles.cartBtn} className="premium-button">
           Cart
           {totalItems > 0 && <span key={totalItems} className="cart-count-pop" style={styles.badge}>{totalItems}</span>}
         </Link>
-
-        {user && (
-          <>
-            <span style={styles.username}>Hi, {user.name?.split(' ')[0]}</span>
-            <button style={styles.logoutBtn} className="premium-button" onClick={handleLogout}>Logout</button>
-          </>
-        )}
       </div>
     </nav>
   );
