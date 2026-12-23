@@ -52,9 +52,9 @@ API.interceptors.response.use(
       localStorage.removeItem('user');
 
       const path = window.location.pathname;
-      const isAuthPage = path === '/login' || path === '/register' || path.startsWith('/verify-email') || path.startsWith('/admin');
+      const requiresAuth = path.startsWith('/profile') || path.startsWith('/wishlist');
 
-      if (!isAuthPage) {
+      if (requiresAuth) {
         window.location.href = '/login';
       }
     }
@@ -101,7 +101,8 @@ export const createProductReview = (id, data) => API.post(`/products/${id}/revie
 // ── Orders ────────────────────────────────────────────────
 export const createOrder = (data) => API.post('/orders', data);
 export const getUserOrders = () => API.get('/orders/my-orders');
-export const getOrderById = (id) => API.get(`/orders/${id}`);
+export const getOrderById = (id, guestToken) =>
+  API.get(`/orders/${id}`, guestToken ? { params: { guestToken } } : undefined);
 export const updateOrderShippingAddress = (id, data) => API.put(`/orders/${id}/shipping`, data);
 
 // ── Payment ───────────────────────────────────────────────

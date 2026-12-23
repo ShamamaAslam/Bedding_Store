@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const Order = require('../Models/Order');
 const Product = require('../Models/Products');
 const {
@@ -7,13 +8,23 @@ const {
 } = require('../Utils/orderHelper');
 const { sendOrderConfirmation, sendOrderStatusUpdate } = require('../Services/whatsappService');
 
-// Create new order
+const EMAIL_REGEX = /^\S+@\S+\.\S+$/;
+
+// Create new order (supports both signed-in users and guest checkout)
 const createOrder = async (req, res) => {
   try {
+    if (req.user && (req.user.isBlocked || req.user.isActive === false)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Your account has been blocked by the administrator.'
+      });
+    }
+
     const {
       items,
       totalAmount,
       shippingAddress,
+      customerEmail,
       paymentMethod,
       paymentStatus,
       stripePaymentId,
@@ -27,6 +38,21 @@ const createOrder = async (req, res) => {
 
     if (!items || items.length === 0) {
       return res.status(400).json({ success: false, message: 'No items in order' });
+    }
+
+    const resolvedEmail = String(shippingAddress?.email || customerEmail || req.user?.email || '').trim().toLowerCase();
+    if (!resolvedEmail || !EMAIL_REGEX.test(resolvedEmail)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please provide a valid email address for order confirmation.'
+      });
+    }
+
+    if (!shippingAddress?.fullName || !shippingAddress?.street || !shippingAddress?.city || !shippingAddress?.state || !shippingAddress?.phone) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please complete all required shipping address and contact fields.'
+      });
     }
 
     // 1. Secure Price and Coupon validation on Backend
@@ -65,11 +91,20 @@ const createOrder = async (req, res) => {
       stockUpdated = true;
     }
 
+    const isGuestOrder = !req.user;
+    const guestAccessToken = isGuestOrder ? crypto.randomBytes(16).toString('hex') : '';
+
     const order = await Order.create({
-      user: req.user.id,
+      user: req.user?.id || null,
+      guestEmail: resolvedEmail,
+      isGuestOrder,
+      guestAccessToken,
       items: verifiedItems,
       totalAmount: calculatedAmountData.payableTotal, // Securely calculated total
-      shippingAddress,
+      shippingAddress: {
+        ...shippingAddress,
+        email: resolvedEmail
+      },
       whatsappOptIn: whatsappOptIn === true,
       paymentMethod,
       marketingSource: marketingSource || 'direct',
@@ -80,18 +115,22 @@ const createOrder = async (req, res) => {
       notes
     });
 
-    // 3. Send Transactional Confirmation Email (for COD orders immediately)
+    // 3. Send Transactional Confirmation Email & WhatsApp (for COD orders immediately)
     if (paymentMethod === 'COD') {
-      sendOrderConfirmationEmail(order, req.user.email).catch(console.error);
+      sendOrderConfirmationEmail(order, resolvedEmail).catch(console.error);
       sendOrderConfirmation(order).catch((error) => {
         console.error('WhatsApp order confirmation failed:', error.message);
       });
     }
 
+    const orderObj = order.toObject();
+    delete orderObj.guestAccessToken;
+
     res.status(201).json({
       success: true,
       message: 'Order placed successfully!',
-      order
+      order: orderObj,
+      ...(guestAccessToken ? { guestToken: guestAccessToken } : {})
     });
   } catch (error) {
     console.error('Order creation error:', error);
@@ -124,31 +163,44 @@ const getUserOrders = async (req, res) => {
   }
 };
 
-// Get single order by ID
+// Get single order by ID (supports owner, admin, or guest access token)
 const getOrderById = async (req, res) => {
   try {
     const order = await Order.findById(req.params.id)
+      .select('+guestAccessToken')
       .populate('user', 'name email phone')
       .populate('items.product', 'name images');
-    
+
     if (!order) {
       return res.status(404).json({
         success: false,
         message: 'Order not found'
       });
     }
-    
-    // Check if user owns order or is admin
-    if (order.user._id.toString() !== req.user.id && req.user.role !== 'admin') {
+
+    const isOwner = Boolean(order.user && req.user && order.user._id.toString() === req.user.id);
+    const isAdmin = req.user?.role === 'admin';
+    const providedGuestToken = String(req.query.guestToken || req.get('x-guest-token') || '').trim();
+    const isValidGuest = Boolean(
+      !order.user &&
+      order.guestAccessToken &&
+      providedGuestToken &&
+      providedGuestToken === order.guestAccessToken
+    );
+
+    if (!isOwner && !isAdmin && !isValidGuest) {
       return res.status(403).json({
         success: false,
         message: 'Not authorized to view this order'
       });
     }
-    
+
+    const orderObj = order.toObject();
+    delete orderObj.guestAccessToken;
+
     res.json({
       success: true,
-      order
+      order: orderObj
     });
   } catch (error) {
     res.status(500).json({

@@ -1,31 +1,23 @@
-// ── SETUP INSTRUCTIONS ────────────────────────────────────────────────────────
-// Run in your frontend folder:
-//   npm install @stripe/react-stripe-js @stripe/stripe-js
-// Add to your frontend .env:
-//   REACT_APP_STRIPE_PUBLISHABLE_KEY=pk_test_your_key_here
-// ─────────────────────────────────────────────────────────────────────────────
-
+// ── CHECKOUT PAGE ─────────────────────────────────────────────────────────────
 import React, { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { loadStripe } from '@stripe/stripe-js';
-import { Elements, CardElement, useStripe, useElements } from '@stripe/react-stripe-js';
+import { Elements } from '@stripe/react-stripe-js';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
-import { createOrder, createPaymentIntent, createPayfastSession, validateCoupon } from '../services/api';
-import { getEffectivePrice, getOriginalPrice, getSaleLabel } from '../utils/pricing';
+import { createOrder, createPayfastSession, validateCoupon } from '../services/api';
+import { getEffectivePrice } from '../utils/pricing';
+import { getProductImage } from '../utils/productImage';
 import { getStoredMarketingSource } from '../utils/attribution';
 import { getBehaviorSessionId, trackCheckoutEvent } from '../utils/behaviorTracker';
 
 const stripePromise = loadStripe(process.env.REACT_APP_STRIPE_PUBLISHABLE_KEY || 'pk_test_placeholder')
   .catch((err) => {
-    // Prevent uncaught runtime error when the Stripe script fails to load
-    // (network blocked, CSP, or offline). Components will see `stripe` as null
-    // and the UI already handles the case where `stripe` is not available.
-    // Log the error for debugging.
     // eslint-disable-next-line no-console
     console.error('Failed to load Stripe.js', err);
     return null;
   });
+
 const DELIVERY_CHARGE = 250;
 
 const PAKISTAN_STATES = [
@@ -48,27 +40,38 @@ const PAKISTAN_CITIES = {
   'Azad Jammu and Kashmir': ['Muzaffarabad', 'Mirpur', 'Kotli']
 };
 
-// ── Inner Checkout Form (must be inside <Elements>) ───────────────────────────
 const CheckoutForm = () => {
   const { cartItems, totalPrice, clearCart, appliedCoupon: coupon, applyCoupon, clearCoupon, refreshCartPrices } = useCart();
   const { user } = useAuth();
   const navigate = useNavigate();
-  const stripe = useStripe();
-  const elements = useElements();
 
   const [loading, setLoading] = useState(false);
   const [submitMessage, setSubmitMessage] = useState({ type: '', text: '' });
   const [formData, setFormData] = useState({
     fullName: user?.name || '',
-    street: '', city: '', state: '', pincode: '',
+    email: user?.email || '',
     phone: user?.phone || '',
-    whatsappOptIn: false,
+    street: user?.address?.street || '',
+    state: user?.address?.state || '',
+    city: user?.address?.city || '',
+    pincode: user?.address?.pincode || '',
+    whatsappOptIn: true,
     paymentMethod: 'COD',
     notes: ''
   });
   const [cardError, setCardError] = useState('');
   const [couponInput, setCouponInput] = useState('');
   const [couponStatus, setCouponStatus] = useState({ error: '', busy: false });
+
+  useEffect(() => {
+    if (!user) return;
+    setFormData((prev) => ({
+      ...prev,
+      fullName: prev.fullName || user.name || '',
+      email: prev.email || user.email || '',
+      phone: prev.phone || user.phone || ''
+    }));
+  }, [user]);
 
   const handleApplyCouponCode = async () => {
     const code = couponInput.trim().toUpperCase();
@@ -126,12 +129,20 @@ const CheckoutForm = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    setLoading(true);
     setCardError('');
     setSubmitMessage({ type: '', text: '' });
 
+    const trimmedEmail = String(formData.email || '').trim().toLowerCase();
+    if (!trimmedEmail || !/^\S+@\S+\.\S+$/.test(trimmedEmail)) {
+      setSubmitMessage({ type: 'error', text: 'Please enter a valid email address so we can send your order receipt.' });
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    setLoading(true);
+
     const orderPayload = {
-      items: cartItems.map(item => ({
+      items: cartItems.map((item) => ({
         product: item._id,
         name: item.name,
         price: getEffectivePrice(item),
@@ -140,15 +151,17 @@ const CheckoutForm = () => {
         color: item.selectedColor
       })),
       totalAmount: payableTotal,
+      customerEmail: trimmedEmail,
       couponCode: coupon ? coupon.code : null,
       discountPercent: coupon ? coupon.discountPercent : 0,
       shippingAddress: {
-        fullName: formData.fullName,
-        street: formData.street,
+        fullName: formData.fullName.trim(),
+        email: trimmedEmail,
+        street: formData.street.trim(),
         city: formData.city,
         state: formData.state,
-        pincode: formData.pincode,
-        phone: formData.phone
+        pincode: formData.pincode.trim(),
+        phone: formData.phone.trim()
       },
       whatsappOptIn: formData.whatsappOptIn,
       paymentMethod: formData.paymentMethod,
@@ -173,7 +186,6 @@ const CheckoutForm = () => {
         }
       });
 
-      // ── ONLINE PAYMENT via Payfast / Secure Gateway ────────────────────────
       if (formData.paymentMethod === 'Card') {
         const payfastRes = await createPayfastSession({ orderPayload });
         if (payfastRes.data.success) {
@@ -183,7 +195,6 @@ const CheckoutForm = () => {
           });
           clearCart();
           setLoading(false);
-          // Redirect to Payfast sandbox or local secure gateway redirect URL
           window.location.href = payfastRes.data.redirectUrl;
           return;
         } else {
@@ -193,7 +204,6 @@ const CheckoutForm = () => {
         }
       }
 
-      // ── CREATE ORDER in our backend ──────────────────────────────────────
       const res = await createOrder(orderPayload);
       if (res.data.success) {
         const placedOrder = res.data.order;
@@ -222,13 +232,14 @@ const CheckoutForm = () => {
               paymentStatus: placedOrder.paymentStatus,
               orderStatus: placedOrder.orderStatus,
               customerName: formData.fullName,
+              customerEmail: trimmedEmail,
               shippingAddress: placedOrder.shippingAddress,
               items: placedOrder.items,
               createdAt: placedOrder.createdAt,
-              coupon: coupon
+              coupon
             }
           });
-        }, 700);
+        }, 550);
       }
     } catch (err) {
       const msg = err.response?.data?.message || 'Order failed. Please try again.';
@@ -241,240 +252,763 @@ const CheckoutForm = () => {
   };
 
   return (
-    <div style={styles.container} className="responsive-container">
-      <h1 style={styles.title}>Checkout</h1>
-
-      <div style={styles.layout} className="checkout-grid-layout">
-        {/* Left — Shipping + Payment Form */}
-        <form onSubmit={handleSubmit} style={styles.form} className="responsive-card-form">
-          <h2 style={styles.sectionTitle}>Shipping Address</h2>
-
-          {submitMessage.text && (
-            <div style={{ ...styles.notice, ...(submitMessage.type === 'error' ? styles.noticeError : styles.noticeSuccess) }}>
-              {submitMessage.text}
-            </div>
-          )}
-
-          {[
-            { label: 'Full Name *', name: 'fullName', type: 'text' },
-            { label: 'Street Address *', name: 'street', type: 'text' },
-          ].map(f => (
-            <div key={f.name} style={styles.formGroup}>
-              <label style={styles.label}>{f.label}</label>
-              <input type={f.type} name={f.name} value={formData[f.name]} onChange={handleChange} required style={styles.input} />
-            </div>
-          ))}
-
-          <div style={styles.row} className="responsive-form-row">
-            <div style={styles.formGroup}>
-              <label style={styles.label}>State / Province *</label>
-              <select name="state" value={formData.state} onChange={(e) => setFormData({ ...formData, state: e.target.value, city: '' })} required style={styles.input}>
-                <option value="">Select Province</option>
-                {PAKISTAN_STATES.map((state) => <option key={state} value={state}>{state}</option>)}
-              </select>
-            </div>
-            <div style={styles.formGroup}>
-              <label style={styles.label}>City *</label>
-              <select name="city" value={formData.city} onChange={handleChange} required style={styles.input} disabled={!formData.state}>
-                <option value="">{formData.state ? 'Select City' : 'Select Province First'}</option>
-                {cityOptions.map((city) => <option key={city} value={city}>{city}</option>)}
-              </select>
-            </div>
+    <div style={styles.page}>
+      <div style={styles.container} className="responsive-container">
+        {/* Top Checkout Header + Stepper */}
+        <div style={styles.topHeader}>
+          <div>
+            <Link to="/cart" style={styles.backLink}>← Back to Cart</Link>
+            <h1 style={styles.title}>Secure Checkout</h1>
+            <p style={styles.subtitle}>
+              Fast guest or member checkout — enter your email & delivery details to place your order.
+            </p>
           </div>
 
-          <div style={styles.row} className="responsive-form-row">
-            <div style={styles.formGroup}>
-              <label style={styles.label}>Pincode *</label>
-              <input type="text" name="pincode" value={formData.pincode} onChange={handleChange} required style={styles.input} />
-            </div>
-            <div style={styles.formGroup}>
-              <label style={styles.label}>Phone *</label>
-              <input type="tel" name="phone" value={formData.phone} onChange={handleChange} required style={styles.input} />
-            </div>
+          <div style={styles.stepper}>
+            <span style={styles.stepDone}>✓ 1. Cart</span>
+            <span style={styles.stepSep}>›</span>
+            <span style={styles.stepActive}>2. Contact & Shipping</span>
+            <span style={styles.stepSep}>›</span>
+            <span style={styles.stepActive}>3. Payment</span>
+            <span style={styles.stepSep}>›</span>
+            <span style={styles.stepPending}>4. Done</span>
           </div>
+        </div>
 
-          <label style={styles.whatsappOptIn}>
-            <input
-              type="checkbox"
-              name="whatsappOptIn"
-              checked={formData.whatsappOptIn}
-              onChange={(e) => setFormData({ ...formData, whatsappOptIn: e.target.checked })}
-            />
-            Send me order confirmations and status updates on WhatsApp.
-          </label>
-
-          <h2 style={{ ...styles.sectionTitle, marginTop: '28px' }}>Payment Method</h2>
-
-          <div style={styles.paymentOptions} className="responsive-form-row">
-            <label style={{ ...styles.radioLabel, ...(formData.paymentMethod === 'COD' ? styles.radioActive : {}) }}>
-              <input type="radio" name="paymentMethod" value="COD" checked={formData.paymentMethod === 'COD'} onChange={handleChange} />
-              💵 Cash on Delivery
-            </label>
-            <label style={{ ...styles.radioLabel, ...(formData.paymentMethod === 'Card' ? styles.radioActive : {}) }}>
-              <input type="radio" name="paymentMethod" value="Card" checked={formData.paymentMethod === 'Card'} onChange={handleChange} />
-              💳 Pay Online (Cards / Easypaisa / JazzCash)
-            </label>
-          </div>
-
-          {/* Stripe Card Element — shown only when Card is selected */}
-          {/* Online Payment Notice — shown only when Online is selected */}
-          {formData.paymentMethod === 'Card' && (
-            <div style={styles.stripeBox}>
-              <p style={{ margin: 0, fontSize: '14px', color: '#10524b', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                🔒 Secure Transaction Redirection:
-              </p>
-              <p style={{ margin: '8px 0 0 0', fontSize: '13px', color: '#555', lineHeight: 1.45 }}>
-                You will be securely redirected to the SBP-regulated Payfast portal to enter your Credit/Debit Card details or pay using Easypaisa / JazzCash wallets and authorize your bill.
-              </p>
-              {cardError && <p style={styles.cardError}>{cardError}</p>}
+        {/* Express Guest / Optional Sign-in Banner */}
+        {!user && (
+          <div style={styles.guestNoticeBar}>
+            <div>
+              <strong>Checking out as Guest</strong> — No sign-in required. Just enter your email below for order confirmation.
             </div>
-          )}
-
-          <div style={styles.formGroup}>
-            <label style={styles.label}>Order Notes (Optional)</label>
-            <textarea name="notes" rows="3" value={formData.notes} onChange={handleChange} style={{ ...styles.input, resize: 'vertical' }} placeholder="Special instructions..." />
+            <Link to="/login?redirect=/checkout" style={styles.signInLink}>
+              Already have an account? Sign in →
+            </Link>
           </div>
+        )}
 
-          <button type="submit" style={styles.submitBtn} disabled={loading}>
-            {loading ? '⏳ Processing...' : formData.paymentMethod === 'Card' ? '💳 Pay Online & Place Order' : '📦 Place Order'}
-          </button>
-        </form>
+        {submitMessage.text && (
+          <div style={{ ...styles.notice, ...(submitMessage.type === 'error' ? styles.noticeError : styles.noticeSuccess) }}>
+            {submitMessage.text}
+          </div>
+        )}
 
-        {/* Right — Order Summary */}
-        <div style={styles.summary} className="checkout-summary-box">
-          <h2 style={styles.sectionTitle}>Order Summary</h2>
-
-          {cartItems.map(item => (
-            <div key={`${item._id}-${item.selectedSize}-${item.selectedColor}`} style={styles.summaryItem}>
-              <div style={{ flex: 1 }}>
-                <p style={styles.itemName}>{item.name}</p>
-                <p style={styles.itemMeta}>
-                  {item.selectedColor && `${item.selectedColor} • `}
-                  {item.selectedSize && `${item.selectedSize} • `}
-                  Qty: {item.quantity}
-                </p>
+        <div style={styles.layout} className="checkout-grid-layout">
+          {/* Left — Structured E-Commerce Form */}
+          <form onSubmit={handleSubmit} style={styles.leftCol}>
+            {/* Card 1: Contact Information */}
+            <div style={styles.card} className="responsive-card-form">
+              <div style={styles.cardHeadingRow}>
+                <span style={styles.stepBadge}>1</span>
+                <div>
+                  <h2 style={styles.sectionTitle}>Contact Information</h2>
+                  <p style={styles.sectionHint}>We send your order receipt & delivery alerts here.</p>
+                </div>
               </div>
-              <p style={styles.itemPrice}>Rs. {getEffectivePrice(item) * item.quantity}</p>
+
+              <div style={styles.row} className="responsive-form-row">
+                <div style={styles.formGroup}>
+                  <label style={styles.label}>Email Address *</label>
+                  <input
+                    type="email"
+                    name="email"
+                    value={formData.email}
+                    onChange={handleChange}
+                    required
+                    placeholder="you@example.com"
+                    autoComplete="email"
+                    style={styles.input}
+                  />
+                </div>
+                <div style={styles.formGroup}>
+                  <label style={styles.label}>Phone / WhatsApp Number *</label>
+                  <input
+                    type="tel"
+                    name="phone"
+                    value={formData.phone}
+                    onChange={handleChange}
+                    required
+                    placeholder="03XX-XXXXXXX"
+                    autoComplete="tel"
+                    style={styles.input}
+                  />
+                </div>
+              </div>
+
+              <label style={styles.whatsappBox}>
+                <input
+                  type="checkbox"
+                  name="whatsappOptIn"
+                  checked={formData.whatsappOptIn}
+                  onChange={(e) => setFormData({ ...formData, whatsappOptIn: e.target.checked })}
+                  style={{ width: '17px', height: '17px', accentColor: '#0e7a6d', cursor: 'pointer' }}
+                />
+                <span>
+                  <strong style={{ color: '#0e5a47' }}>📱 Send me WhatsApp order confirmation & dispatch updates</strong>
+                  <span style={{ display: 'block', fontSize: '12px', color: '#5c6b66' }}>
+                    Instant order confirmation & tracking alerts directly on your WhatsApp number.
+                  </span>
+                </span>
+              </label>
             </div>
-          ))}
 
-          <hr style={styles.divider} />
+            {/* Card 2: Shipping Address */}
+            <div style={styles.card} className="responsive-card-form">
+              <div style={styles.cardHeadingRow}>
+                <span style={styles.stepBadge}>2</span>
+                <div>
+                  <h2 style={styles.sectionTitle}>Shipping Address</h2>
+                  <p style={styles.sectionHint}>Nationwide delivery across Pakistan in 2–5 business days.</p>
+                </div>
+              </div>
 
-          {[
-            { label: 'Subtotal', value: `Rs. ${totalPrice}` },
-            ...(coupon ? [{ label: `Coupon (${coupon.code})`, value: `- Rs. ${discountAmount}` }] : []),
-            { label: 'Delivery Charges', value: `Rs. ${DELIVERY_CHARGE}` },
-            { label: 'Tax', value: 'Included' },
-          ].map(row => (
-            <div key={row.label} style={styles.totalRow}>
-              <span>{row.label}</span><span>{row.value}</span>
-            </div>
-          ))}
-
-          {!coupon && (
-            <div style={{ margin: '12px 0' }}>
-              <div style={{ display: 'flex', gap: '8px' }}>
+              <div style={styles.formGroup}>
+                <label style={styles.label}>Full Name *</label>
                 <input
                   type="text"
-                  value={couponInput}
-                  onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
-                  placeholder="Promo code (e.g. SAVE10)"
-                  style={{ ...styles.input, flex: 1, padding: '8px 10px', fontSize: '13px' }}
+                  name="fullName"
+                  value={formData.fullName}
+                  onChange={handleChange}
+                  required
+                  placeholder="Recipient's full name"
+                  autoComplete="name"
+                  style={styles.input}
                 />
-                <button
-                  type="button"
-                  onClick={handleApplyCouponCode}
-                  disabled={couponStatus.busy}
-                  style={{ padding: '8px 14px', borderRadius: '8px', border: 'none', background: '#0e7a6d', color: '#fff', fontWeight: 700, cursor: 'pointer', fontSize: '13px' }}
-                >
-                  {couponStatus.busy ? '...' : 'Apply'}
-                </button>
               </div>
-              {couponStatus.error && <div style={{ color: '#c0392b', fontSize: '12px', marginTop: '4px' }}>{couponStatus.error}</div>}
+
+              <div style={styles.formGroup}>
+                <label style={styles.label}>Street Address / House & Sector *</label>
+                <input
+                  type="text"
+                  name="street"
+                  value={formData.street}
+                  onChange={handleChange}
+                  required
+                  placeholder="House #, Street, Block / Sector, Near Landmark"
+                  autoComplete="street-address"
+                  style={styles.input}
+                />
+              </div>
+
+              <div style={styles.row} className="responsive-form-row">
+                <div style={styles.formGroup}>
+                  <label style={styles.label}>Province / Region *</label>
+                  <select
+                    name="state"
+                    value={formData.state}
+                    onChange={(e) => setFormData({ ...formData, state: e.target.value, city: '' })}
+                    required
+                    style={styles.input}
+                  >
+                    <option value="">Select Province</option>
+                    {PAKISTAN_STATES.map((state) => <option key={state} value={state}>{state}</option>)}
+                  </select>
+                </div>
+                <div style={styles.formGroup}>
+                  <label style={styles.label}>City *</label>
+                  <select
+                    name="city"
+                    value={formData.city}
+                    onChange={handleChange}
+                    required
+                    style={styles.input}
+                    disabled={!formData.state}
+                  >
+                    <option value="">{formData.state ? 'Select City' : 'Select Province First'}</option>
+                    {cityOptions.map((city) => <option key={city} value={city}>{city}</option>)}
+                  </select>
+                </div>
+              </div>
+
+              <div style={styles.row} className="responsive-form-row">
+                <div style={styles.formGroup}>
+                  <label style={styles.label}>Postal / Pincode *</label>
+                  <input
+                    type="text"
+                    name="pincode"
+                    value={formData.pincode}
+                    onChange={handleChange}
+                    required
+                    placeholder="e.g. 54000"
+                    autoComplete="postal-code"
+                    style={styles.input}
+                  />
+                </div>
+                <div style={styles.formGroup}>
+                  <label style={styles.label}>Delivery Notes (Optional)</label>
+                  <input
+                    type="text"
+                    name="notes"
+                    value={formData.notes}
+                    onChange={handleChange}
+                    placeholder="Call before arrival, gate instructions..."
+                    style={styles.input}
+                  />
+                </div>
+              </div>
             </div>
-          )}
 
-          {coupon && (
-            <button
-              type="button"
-              style={styles.clearCouponBtn}
-              onClick={clearCoupon}
-            >
-              Remove Coupon ({coupon.code})
-            </button>
-          )}
+            {/* Card 3: Payment Method */}
+            <div style={styles.card} className="responsive-card-form">
+              <div style={styles.cardHeadingRow}>
+                <span style={styles.stepBadge}>3</span>
+                <div>
+                  <h2 style={styles.sectionTitle}>Payment Method</h2>
+                  <p style={styles.sectionHint}>Choose your preferred payment option.</p>
+                </div>
+              </div>
 
-          <hr style={styles.divider} />
+              <div style={styles.paymentOptions} className="responsive-form-row">
+                <label style={{ ...styles.radioCard, ...(formData.paymentMethod === 'COD' ? styles.radioActive : {}) }}>
+                  <input
+                    type="radio"
+                    name="paymentMethod"
+                    value="COD"
+                    checked={formData.paymentMethod === 'COD'}
+                    onChange={handleChange}
+                    style={{ accentColor: '#0e7a6d' }}
+                  />
+                  <div>
+                    <div style={styles.radioTitle}>💵 Cash on Delivery (COD)</div>
+                    <div style={styles.radioSub}>Pay in cash when your parcel arrives at your doorstep.</div>
+                  </div>
+                </label>
 
-          <div style={{ ...styles.totalRow, fontWeight: 'bold', fontSize: '20px' }}>
-            <span>Total</span>
-            <span style={{ color: '#e94560' }}>Rs. {payableTotal}</span>
-          </div>
+                <label style={{ ...styles.radioCard, ...(formData.paymentMethod === 'Card' ? styles.radioActive : {}) }}>
+                  <input
+                    type="radio"
+                    name="paymentMethod"
+                    value="Card"
+                    checked={formData.paymentMethod === 'Card'}
+                    onChange={handleChange}
+                    style={{ accentColor: '#0e7a6d' }}
+                  />
+                  <div>
+                    <div style={styles.radioTitle}>💳 Pay Online (Card / Easypaisa / JazzCash)</div>
+                    <div style={styles.radioSub}>Encrypted checkout via Visa, Mastercard or mobile wallet.</div>
+                  </div>
+                </label>
+              </div>
+
+              {formData.paymentMethod === 'Card' && (
+                <div style={styles.gatewayNotice}>
+                  <p style={{ margin: 0, fontSize: '13.5px', color: '#0f4c45', fontWeight: 700 }}>
+                    🔒 Secure Redirection to Payment Portal
+                  </p>
+                  <p style={{ margin: '6px 0 0', fontSize: '12.5px', color: '#53625e', lineHeight: 1.5 }}>
+                    After clicking Complete Order, you will be securely redirected to authorize your Credit/Debit Card, Easypaisa, or JazzCash payment.
+                  </p>
+                  {cardError && <p style={styles.cardError}>{cardError}</p>}
+                </div>
+              )}
+
+              <button type="submit" style={styles.submitBtn} disabled={loading}>
+                {loading
+                  ? '⏳ Processing Your Order...'
+                  : formData.paymentMethod === 'Card'
+                    ? `💳 Proceed to Pay Rs. ${payableTotal.toLocaleString()}`
+                    : `🔒 Complete Order — Rs. ${payableTotal.toLocaleString()}`}
+              </button>
+            </div>
+          </form>
+
+          {/* Right — Sticky Order Summary */}
+          <aside style={styles.summary} className="checkout-summary-box">
+            <div style={styles.summaryHeader}>
+              <h2 style={{ ...styles.sectionTitle, margin: 0 }}>Order Summary</h2>
+              <span style={styles.itemCountPill}>
+                {cartItems.reduce((acc, item) => acc + item.quantity, 0)} item{cartItems.reduce((acc, item) => acc + item.quantity, 0) !== 1 ? 's' : ''}
+              </span>
+            </div>
+
+            <div style={styles.summaryItemsList}>
+              {cartItems.map((item) => {
+                const thumb = getProductImage(item);
+                const unitPrice = getEffectivePrice(item);
+                return (
+                  <div key={`${item._id}-${item.selectedSize}-${item.selectedColor}`} style={styles.summaryItem}>
+                    <div style={styles.thumbWrap}>
+                      {thumb ? (
+                        <img src={thumb} alt={item.name} style={styles.thumbImg} />
+                      ) : (
+                        <span style={{ fontSize: '22px' }}>🛏️</span>
+                      )}
+                      <span style={styles.qtyBadge}>{item.quantity}</span>
+                    </div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <p style={styles.itemName}>{item.name}</p>
+                      <p style={styles.itemMeta}>
+                        {item.selectedColor && `${item.selectedColor} • `}
+                        {item.selectedSize || 'Standard'}
+                      </p>
+                    </div>
+                    <p style={styles.itemPrice}>Rs. {(unitPrice * item.quantity).toLocaleString()}</p>
+                  </div>
+                );
+              })}
+            </div>
+
+            <hr style={styles.divider} />
+
+            {/* Promo Code Box */}
+            {!coupon ? (
+              <div style={{ margin: '10px 0 14px' }}>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <input
+                    type="text"
+                    value={couponInput}
+                    onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
+                    placeholder="Promo code (e.g. SAVE10)"
+                    style={{ ...styles.input, flex: 1, padding: '9px 11px', fontSize: '13px' }}
+                  />
+                  <button
+                    type="button"
+                    onClick={handleApplyCouponCode}
+                    disabled={couponStatus.busy}
+                    style={styles.applyCouponBtn}
+                  >
+                    {couponStatus.busy ? '...' : 'Apply'}
+                  </button>
+                </div>
+                {couponStatus.error && <div style={{ color: '#c0392b', fontSize: '12px', marginTop: '5px' }}>{couponStatus.error}</div>}
+              </div>
+            ) : (
+              <div style={styles.appliedCouponBar}>
+                <span>🏷️ <b>{coupon.code}</b> ({coupon.discountPercent}% off applied)</span>
+                <button type="button" style={styles.removeCouponBtn} onClick={clearCoupon}>✕</button>
+              </div>
+            )}
+
+            <div style={styles.totalsBlock}>
+              <div style={styles.totalRow}>
+                <span>Subtotal</span>
+                <span>Rs. {totalPrice.toLocaleString()}</span>
+              </div>
+              {coupon && (
+                <div style={{ ...styles.totalRow, color: '#0e7a6d', fontWeight: 600 }}>
+                  <span>Discount ({coupon.code})</span>
+                  <span>- Rs. {discountAmount.toLocaleString()}</span>
+                </div>
+              )}
+              <div style={styles.totalRow}>
+                <span>Delivery Charges</span>
+                <span>Rs. {DELIVERY_CHARGE}</span>
+              </div>
+              <div style={styles.totalRow}>
+                <span>Tax</span>
+                <span>Included</span>
+              </div>
+            </div>
+
+            <hr style={styles.divider} />
+
+            <div style={styles.grandTotalRow}>
+              <span>Total Payable</span>
+              <span style={styles.grandTotalPrice}>Rs. {payableTotal.toLocaleString()}</span>
+            </div>
+
+            {/* Trust Guarantees */}
+            <div style={styles.trustGrid}>
+              <div>🔒 Encrypted & Secure</div>
+              <div>🚚 2–5 Day Delivery</div>
+              <div>↩️ 7-Day Easy Returns</div>
+              <div>📞 +92 327 6354709</div>
+            </div>
+          </aside>
         </div>
       </div>
     </div>
   );
 };
 
-// Stripe CardElement styling
-const cardElementOptions = {
-  style: {
-    base: {
-      fontSize: '16px',
-      color: '#1a1a2e',
-      fontFamily: 'inherit',
-      '::placeholder': { color: '#aab7c4' }
-    },
-    invalid: { color: '#e94560' }
-  }
-};
-
-// ── Wrapper that provides Stripe context ──────────────────────────────────────
 const Checkout = () => (
   <Elements stripe={stripePromise}>
     <CheckoutForm />
   </Elements>
 );
 
-// ── Styles ────────────────────────────────────────────────────────────────────
 const styles = {
-  container: { maxWidth: '1200px', margin: '0 auto', padding: '40px 20px', minHeight: '100vh', backgroundColor: '#f5f5f5' },
-  title: { fontSize: '32px', color: '#1a1a2e', marginBottom: '30px' },
-  layout: { display: 'grid', gridTemplateColumns: '1fr 380px', gap: '30px' },
-  form: { backgroundColor: 'white', padding: '30px', borderRadius: '12px', boxShadow: '0 2px 8px rgba(0,0,0,0.08)' },
-  sectionTitle: { fontSize: '20px', color: '#1a1a2e', marginBottom: '20px', marginTop: 0 },
-  formGroup: { marginBottom: '16px' },
-  label: { display: 'block', fontWeight: 'bold', color: '#555', marginBottom: '6px', fontSize: '14px' },
-  input: { width: '100%', padding: '10px 12px', border: '1px solid #ddd', borderRadius: '6px', fontSize: '14px', fontFamily: 'inherit', boxSizing: 'border-box' },
-  row: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' },
-  whatsappOptIn: { display: 'flex', alignItems: 'center', gap: '8px', margin: '4px 0 20px', color: '#555', fontSize: '14px' },
-  paymentOptions: { display: 'flex', gap: '12px', marginBottom: '20px', flexWrap: 'wrap' },
-  radioLabel: { display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', padding: '12px 20px', border: '2px solid #ddd', borderRadius: '10px', fontSize: '15px', flex: 1, minWidth: '160px' },
-  radioActive: { border: '2px solid #e94560', backgroundColor: '#fff5f6' },
-  stripeBox: { border: '1px solid #ddd', borderRadius: '8px', padding: '16px', marginBottom: '20px', backgroundColor: '#f9f9f9' },
-  cardError: { color: '#e94560', fontSize: '14px', marginTop: '8px' },
-  testNote: { fontSize: '12px', color: '#888', marginTop: '10px', backgroundColor: '#fff3cd', padding: '8px 12px', borderRadius: '6px' },
-  notice: { padding: '10px 12px', borderRadius: '8px', marginBottom: '14px', fontSize: '14px', fontWeight: 'bold' },
-  noticeSuccess: { backgroundColor: '#d4edda', color: '#155724' },
-  noticeError: { backgroundColor: '#f8d7da', color: '#721c24' },
-  submitBtn: { width: '100%', backgroundColor: '#e94560', color: 'white', border: 'none', padding: '15px', borderRadius: '10px', fontSize: '16px', fontWeight: 'bold', cursor: 'pointer', marginTop: '20px' },
-  summary: { backgroundColor: 'white', padding: '30px', borderRadius: '12px', boxShadow: '0 2px 8px rgba(0,0,0,0.08)', height: 'fit-content', position: 'sticky', top: '80px' },
-  summaryItem: { display: 'flex', justifyContent: 'space-between', marginBottom: '14px', paddingBottom: '12px', borderBottom: '1px solid #f0f0f0' },
-  itemName: { fontWeight: 'bold', marginBottom: '4px', fontSize: '14px' },
-  itemMeta: { fontSize: '12px', color: '#888' },
-  itemPrice: { fontWeight: 'bold', color: '#e94560', fontSize: '15px', flexShrink: 0, marginLeft: '12px' },
-  divider: { margin: '16px 0', border: 'none', borderTop: '1px solid #eee' },
-  totalRow: { display: 'flex', justifyContent: 'space-between', marginBottom: '12px', fontSize: '16px' },
-  clearCouponBtn: {
+  page: {
+    minHeight: '100vh',
+    background: 'radial-gradient(circle at top left, #fffdf8 0%, #f6efe4 55%, #efe3d2 100%)',
+    padding: '28px 16px 60px'
+  },
+  container: {
+    maxWidth: '1220px',
+    margin: '0 auto'
+  },
+  topHeader: {
+    display: 'flex',
+    justifyContent: 'space-between',
+    alignItems: 'flex-end',
+    flexWrap: 'wrap',
+    gap: '16px',
+    marginBottom: '20px'
+  },
+  backLink: {
+    display: 'inline-block',
+    color: '#0e7a6d',
+    fontWeight: 700,
+    fontSize: '13.5px',
+    textDecoration: 'none',
+    marginBottom: '6px'
+  },
+  title: {
+    margin: 0,
+    fontFamily: 'Playfair Display, serif',
+    fontSize: 'clamp(28px, 4vw, 38px)',
+    color: '#1b2b2f'
+  },
+  subtitle: {
+    margin: '4px 0 0',
+    fontSize: '14px',
+    color: '#63564b'
+  },
+  stepper: {
+    display: 'flex',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: '8px',
+    backgroundColor: 'rgba(255,255,255,0.88)',
+    border: '1px solid #e5d8c8',
+    borderRadius: '999px',
+    padding: '8px 16px',
+    fontSize: '12.5px',
+    fontWeight: 700
+  },
+  stepDone: { color: '#0e7a6d' },
+  stepActive: { color: '#1b2b2f' },
+  stepPending: { color: '#9c8f82' },
+  stepSep: { color: '#c4b4a3' },
+  guestNoticeBar: {
+    display: 'flex',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: '10px',
+    padding: '12px 18px',
+    borderRadius: '14px',
+    backgroundColor: '#f2fbf8',
+    border: '1px solid #bce4d8',
+    color: '#16453e',
+    fontSize: '13.5px',
+    marginBottom: '20px'
+  },
+  signInLink: {
+    color: '#0e7a6d',
+    fontWeight: 700,
+    textDecoration: 'none'
+  },
+  layout: {
+    display: 'grid',
+    gridTemplateColumns: 'minmax(0, 1fr) 400px',
+    gap: '26px',
+    alignItems: 'start'
+  },
+  leftCol: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '20px'
+  },
+  card: {
+    backgroundColor: '#fffdfa',
+    padding: '26px 28px',
+    borderRadius: '20px',
+    border: '1px solid rgba(214, 190, 165, 0.55)',
+    boxShadow: '0 14px 36px rgba(35, 26, 19, 0.06)'
+  },
+  cardHeadingRow: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '12px',
+    marginBottom: '18px'
+  },
+  stepBadge: {
+    width: '30px',
+    height: '30px',
+    borderRadius: '50%',
+    background: 'linear-gradient(135deg, #0e7a6d, #0a564d)',
+    color: '#fff',
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    fontWeight: 800,
+    fontSize: '14px',
+    flexShrink: 0
+  },
+  sectionTitle: {
+    fontSize: '18px',
+    color: '#1b2b2f',
+    margin: 0,
+    fontWeight: 700
+  },
+  sectionHint: {
+    margin: '2px 0 0',
+    fontSize: '12.5px',
+    color: '#736559'
+  },
+  formGroup: {
+    marginBottom: '14px'
+  },
+  label: {
+    display: 'block',
+    fontWeight: 700,
+    color: '#473d36',
+    marginBottom: '6px',
+    fontSize: '13px'
+  },
+  input: {
     width: '100%',
-    border: '1px solid #d9c2aa',
-    backgroundColor: '#fff8f1',
-    color: '#8f4e14',
-    borderRadius: '8px',
-    padding: '8px 10px',
+    padding: '11px 13px',
+    border: '1px solid #d9c9b7',
+    borderRadius: '10px',
+    fontSize: '14px',
+    fontFamily: 'inherit',
+    backgroundColor: '#fff',
+    boxSizing: 'border-box',
+    outline: 'none'
+  },
+  row: {
+    display: 'grid',
+    gridTemplateColumns: '1fr 1fr',
+    gap: '14px'
+  },
+  whatsappBox: {
+    display: 'flex',
+    alignItems: 'flex-start',
+    gap: '10px',
+    padding: '12px 14px',
+    borderRadius: '12px',
+    backgroundColor: '#f3fbf9',
+    border: '1px solid #c6e8de',
+    fontSize: '13.5px',
     cursor: 'pointer',
-    marginBottom: '8px',
-    fontWeight: 'bold'
+    marginTop: '4px'
+  },
+  paymentOptions: {
+    display: 'grid',
+    gridTemplateColumns: '1fr 1fr',
+    gap: '12px',
+    marginBottom: '16px'
+  },
+  radioCard: {
+    display: 'flex',
+    alignItems: 'flex-start',
+    gap: '10px',
+    cursor: 'pointer',
+    padding: '14px',
+    border: '2px solid #e4d8ca',
+    borderRadius: '14px',
+    backgroundColor: '#fff',
+    transition: 'all 0.2s ease'
+  },
+  radioActive: {
+    border: '2px solid #0e7a6d',
+    backgroundColor: '#f3fbf9'
+  },
+  radioTitle: {
+    fontWeight: 700,
+    fontSize: '14px',
+    color: '#1b2b2f',
+    marginBottom: '3px'
+  },
+  radioSub: {
+    fontSize: '12px',
+    color: '#6b5e53',
+    lineHeight: 1.4
+  },
+  gatewayNotice: {
+    border: '1px solid #c6e8de',
+    borderRadius: '12px',
+    padding: '14px',
+    marginBottom: '14px',
+    backgroundColor: '#f6fcfb'
+  },
+  cardError: {
+    color: '#c0392b',
+    fontSize: '13px',
+    marginTop: '8px',
+    fontWeight: 600
+  },
+  notice: {
+    padding: '12px 16px',
+    borderRadius: '12px',
+    marginBottom: '18px',
+    fontSize: '14px',
+    fontWeight: 700
+  },
+  noticeSuccess: { backgroundColor: '#d8f3e5', color: '#0f5132', border: '1px solid #b5e4ce' },
+  noticeError: { backgroundColor: '#fde8e8', color: '#842029', border: '1px solid #f5c2c7' },
+  submitBtn: {
+    width: '100%',
+    background: 'linear-gradient(135deg, #0e7a6d, #0a564d)',
+    color: 'white',
+    border: 'none',
+    padding: '15px 18px',
+    borderRadius: '14px',
+    fontSize: '16px',
+    fontWeight: 800,
+    cursor: 'pointer',
+    marginTop: '6px',
+    boxShadow: '0 14px 28px rgba(14, 122, 109, 0.24)'
+  },
+  summary: {
+    backgroundColor: '#fffdfa',
+    padding: '24px',
+    borderRadius: '20px',
+    border: '1px solid rgba(214, 190, 165, 0.55)',
+    boxShadow: '0 16px 40px rgba(35, 26, 19, 0.08)',
+    height: 'fit-content',
+    position: 'sticky',
+    top: '88px'
+  },
+  summaryHeader: {
+    display: 'flex',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: '16px'
+  },
+  itemCountPill: {
+    backgroundColor: '#f2ece3',
+    color: '#4c3f34',
+    padding: '4px 10px',
+    borderRadius: '999px',
+    fontSize: '12px',
+    fontWeight: 700
+  },
+  summaryItemsList: {
+    maxHeight: '300px',
+    overflowY: 'auto',
+    paddingRight: '4px'
+  },
+  summaryItem: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '12px',
+    marginBottom: '12px',
+    paddingBottom: '12px',
+    borderBottom: '1px solid #f1e8dc'
+  },
+  thumbWrap: {
+    position: 'relative',
+    width: '56px',
+    height: '56px',
+    borderRadius: '10px',
+    backgroundColor: '#f5efe6',
+    border: '1px solid #e6dacb',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0
+  },
+  thumbImg: {
+    width: '100%',
+    height: '100%',
+    objectFit: 'cover',
+    borderRadius: '10px'
+  },
+  qtyBadge: {
+    position: 'absolute',
+    top: '-7px',
+    right: '-7px',
+    minWidth: '20px',
+    height: '20px',
+    borderRadius: '999px',
+    backgroundColor: '#1b2b2f',
+    color: '#fff',
+    fontSize: '11px',
+    fontWeight: 700,
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: '0 5px'
+  },
+  itemName: {
+    fontWeight: 700,
+    margin: '0 0 3px',
+    fontSize: '13.5px',
+    color: '#1b2b2f'
+  },
+  itemMeta: {
+    margin: 0,
+    fontSize: '12px',
+    color: '#7a6c5f'
+  },
+  itemPrice: {
+    fontWeight: 700,
+    color: '#1b2b2f',
+    fontSize: '14px',
+    flexShrink: 0,
+    margin: 0
+  },
+  divider: {
+    margin: '14px 0',
+    border: 'none',
+    borderTop: '1px solid #efe6d9'
+  },
+  applyCouponBtn: {
+    padding: '9px 16px',
+    borderRadius: '10px',
+    border: 'none',
+    background: '#1b2b2f',
+    color: '#fff',
+    fontWeight: 700,
+    cursor: 'pointer',
+    fontSize: '13px'
+  },
+  appliedCouponBar: {
+    display: 'flex',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    padding: '9px 12px',
+    borderRadius: '10px',
+    backgroundColor: '#eefaf6',
+    border: '1px solid #bde5d7',
+    color: '#0e5a47',
+    fontSize: '13px',
+    marginBottom: '12px'
+  },
+  removeCouponBtn: {
+    background: 'none',
+    border: 'none',
+    color: '#842029',
+    fontWeight: 800,
+    cursor: 'pointer',
+    fontSize: '14px'
+  },
+  totalsBlock: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '9px'
+  },
+  totalRow: {
+    display: 'flex',
+    justifyContent: 'space-between',
+    fontSize: '14.5px',
+    color: '#4e4238'
+  },
+  grandTotalRow: {
+    display: 'flex',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    fontWeight: 800,
+    fontSize: '19px',
+    color: '#1b2b2f'
+  },
+  grandTotalPrice: {
+    color: '#0e7a6d',
+    fontSize: '21px'
+  },
+  trustGrid: {
+    marginTop: '18px',
+    paddingTop: '14px',
+    borderTop: '1px dashed #e2d5c4',
+    display: 'grid',
+    gridTemplateColumns: '1fr 1fr',
+    gap: '8px',
+    fontSize: '11.5px',
+    color: '#63564b',
+    fontWeight: 600
   }
 };
 

@@ -8,6 +8,7 @@ const SecureGateway = () => {
   const queryParams = new URLSearchParams(location.search);
   const orderId = queryParams.get('orderId');
   const amount = queryParams.get('amount') || '0';
+  const guestToken = queryParams.get('guestToken') || '';
 
   const [activeTab, setActiveTab] = useState('card');
   const [loading, setLoading] = useState(false);
@@ -28,7 +29,7 @@ const SecureGateway = () => {
 
     const fetchOrder = async () => {
       try {
-        const res = await getOrderById(orderId);
+        const res = await getOrderById(orderId, guestToken);
         if (res.data) {
           setOrderData(res.data);
         }
@@ -37,7 +38,7 @@ const SecureGateway = () => {
       }
     };
     fetchOrder();
-  }, [orderId, navigate]);
+  }, [orderId, guestToken, navigate]);
 
   const handleCardChange = (e) => setCardForm({ ...cardForm, [e.target.name]: e.target.value });
   const handleMobileChange = (e) => setMobileForm({ ...mobileForm, [e.target.name]: e.target.value });
@@ -62,7 +63,8 @@ const SecureGateway = () => {
       const verifyRes = await verifyPayfastSession({
         orderId,
         paymentId: `pf_sec_${Math.round(Math.random() * 1e9)}`,
-        paymentStatus: 'Paid'
+        paymentStatus: 'Paid',
+        guestToken
       });
 
       if (verifyRes.data.success) {

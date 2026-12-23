@@ -17,7 +17,23 @@ const orderSchema = new mongoose.Schema({
   user: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User',
-    required: true
+    required: false,
+    default: null
+  },
+  guestEmail: {
+    type: String,
+    lowercase: true,
+    trim: true,
+    default: ''
+  },
+  isGuestOrder: {
+    type: Boolean,
+    default: false
+  },
+  guestAccessToken: {
+    type: String,
+    default: '',
+    select: false
   },
   items: [orderItemSchema],
   totalAmount: {
@@ -26,6 +42,7 @@ const orderSchema = new mongoose.Schema({
   },
   shippingAddress: {
     fullName: String,
+    email: String,
     street: String,
     city: String,
     state: String,

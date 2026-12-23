@@ -172,14 +172,7 @@ function AppContent() {
               </ProtectedRoute>
             }
           />
-          <Route
-            path="/checkout"
-            element={
-              <ProtectedRoute>
-                <Checkout />
-              </ProtectedRoute>
-            }
-          />
+          <Route path="/checkout" element={<Checkout />} />
           <Route
             path="/profile"
             element={
@@ -188,22 +181,8 @@ function AppContent() {
               </ProtectedRoute>
             }
           />
-          <Route
-            path="/thank-you"
-            element={
-              <ProtectedRoute>
-                <ThankYou />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/payment/secure-gateway"
-            element={
-              <ProtectedRoute>
-                <SecureGateway />
-              </ProtectedRoute>
-            }
-          />
+          <Route path="/thank-you" element={<ThankYou />} />
+          <Route path="/payment/secure-gateway" element={<SecureGateway />} />
           <Route path="/admin/login" element={<AdminLogin />} />
           <Route
             path="/admin"

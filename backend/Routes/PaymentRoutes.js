@@ -6,9 +6,10 @@ const {
   verifyPayfastSession
 } = require('../Controllers/PaymentController.js');
 const { protect } = require('../Middleware/authMiddleware');
+const { optionalAuth } = require('../Middleware/optionalAuthMiddleware');
 
 router.post('/create-intent', protect, createPaymentIntent);
-router.post('/payfast/create-session', protect, createPayfastSession);
-router.post('/payfast/verify', protect, verifyPayfastSession);
+router.post('/payfast/create-session', optionalAuth, createPayfastSession);
+router.post('/payfast/verify', optionalAuth, verifyPayfastSession);
 
 module.exports = router;

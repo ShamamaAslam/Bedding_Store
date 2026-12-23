@@ -1,7 +1,9 @@
 import React from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
 
 const ThankYou = () => {
+  const { user } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const orderState = location.state || {};
@@ -11,6 +13,7 @@ const ThankYou = () => {
   const orderId = order._id || orderState.orderId || 'Pending';
   const shortOrderId = orderId.length > 8 ? orderId.slice(-8) : orderId;
   const customerName = order.shippingAddress?.fullName || orderState.customerName || 'Valued Customer';
+  const customerEmail = order.shippingAddress?.email || order.guestEmail || orderState.customerEmail || user?.email || '';
   const totalAmount = order.totalAmount ?? orderState.totalAmount;
   const paymentMethod = order.paymentMethod || orderState.paymentMethod || 'COD';
   const paymentStatus = order.paymentStatus || orderState.paymentStatus || 'Pending';
@@ -178,16 +181,29 @@ const ThankYou = () => {
         <div style={styles.actionsCard}>
           <div style={styles.actionsContent}>
             <p style={styles.helpText}>
-              You can track your order status in your profile. An email confirmation has been sent to your registered email address.
+              {customerEmail
+                ? `An order confirmation email has been sent to ${customerEmail}.`
+                : 'Your order confirmation details have been recorded.'}{' '}
+              {order.whatsappOptIn
+                ? `Reply "TRACK ${shortOrderId}" on WhatsApp anytime for live status updates.`
+                : user
+                  ? 'You can track your order status anytime in your profile.'
+                  : 'Save your Order ID for tracking updates or customer support.'}
             </p>
             <div style={styles.actions}>
-              <button
-                type="button"
-                style={styles.primaryBtn}
-                onClick={() => navigate('/profile')}
-              >
-                Track My Order
-              </button>
+              {user ? (
+                <button
+                  type="button"
+                  style={styles.primaryBtn}
+                  onClick={() => navigate('/profile')}
+                >
+                  Track My Order
+                </button>
+              ) : (
+                <Link to="/register" style={{ ...styles.primaryBtn, textDecoration: 'none' }}>
+                  Create Free Account
+                </Link>
+              )}
               <Link to="/products" style={styles.secondaryBtn}>
                 Continue Shopping
               </Link>

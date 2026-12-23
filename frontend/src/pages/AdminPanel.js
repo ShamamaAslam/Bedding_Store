@@ -1948,8 +1948,15 @@ const AdminPanel = () => {
                     <tr key={o._id} style={{ backgroundColor: i % 2 === 0 ? 'white' : '#fafafa' }}>
                       <td style={s.td}><code style={{ fontSize: '12px' }}>#{o._id.slice(-8)}</code></td>
                       <td style={s.td}>
-                        <div style={{ fontWeight: 'bold', fontSize: '13px' }}>{o.user?.name}</div>
-                        <div style={{ color: '#888', fontSize: '12px' }}>{o.user?.email}</div>
+                        <div style={{ fontWeight: 'bold', fontSize: '13px' }}>
+                          {o.user?.name || o.shippingAddress?.fullName || 'Guest Customer'}
+                          {!o.user && (
+                            <span style={{ marginLeft: '6px', fontSize: '10px', background: '#eefaf6', color: '#0e7a6d', padding: '2px 6px', borderRadius: '6px', fontWeight: 700 }}>
+                              Guest
+                            </span>
+                          )}
+                        </div>
+                        <div style={{ color: '#888', fontSize: '12px' }}>{o.user?.email || o.guestEmail || o.shippingAddress?.email || '—'}</div>
                       </td>
                       <td style={s.td}>{o.items?.length} item(s)</td>
                       <td style={s.td}><b style={{ color: '#e94560' }}>Rs. {o.totalAmount}</b></td>
@@ -2437,7 +2444,7 @@ const AdminPanel = () => {
                       <tbody>
                         {(analyticsData.recentOrders || []).map((order, i) => (
                           <tr key={i} style={{ backgroundColor: i % 2 === 0 ? 'white' : '#fafafa' }}>
-                            <td style={s.td}>{order.user?.name || 'Unknown'}</td>
+                            <td style={s.td}>{order.user?.name || order.shippingAddress?.fullName || 'Guest Customer'}</td>
                             <td style={s.td}>{new Date(order.createdAt).toLocaleDateString()}</td>
                             <td style={s.td}>Rs. {order.totalAmount?.toLocaleString() || '0'}</td>
                             <td style={s.td}><span style={{ backgroundColor: order.orderStatus === 'Delivered' ? '#d4edda' : '#fff3cd', color: order.orderStatus === 'Delivered' ? '#155724' : '#856404', padding: '4px 8px', borderRadius: '4px', fontSize: '12px', fontWeight: 'bold' }}>{order.orderStatus}</span></td>

@@ -60,13 +60,13 @@ const Cart = () => {
             <span>Rs.{totalPrice}</span>
           </div>
           <div style={styles.summaryRow}>
-            <span>Shipping</span>
-            <span>Free</span>
+            <span>Delivery Charges</span>
+            <span>Rs. 250</span>
           </div>
           <hr style={styles.divider} />
           <div style={styles.totalRow}>
             <span>Total</span>
-            <span style={styles.totalPrice}>Rs.{totalPrice}</span>
+            <span style={styles.totalPrice}>Rs.{totalPrice + 250}</span>
           </div>
           <Link to="/checkout" style={styles.checkoutBtn}>Proceed to Checkout →</Link>
         </div>
