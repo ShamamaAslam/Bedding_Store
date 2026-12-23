@@ -86,18 +86,13 @@ const Navbar = () => {
                 <Link to="/products" style={styles.mobileNavLink} onClick={() => setMobileMenuOpen(false)}>🛍️ Shop Products</Link>
                 <Link to="/room-stylist" style={styles.mobileNavLink} onClick={() => setMobileMenuOpen(false)}>✨ AI Room Stylist</Link>
                 
-                {user ? (
+                {user && (
                   <>
                     <Link to="/wishlist" style={styles.mobileNavLink} onClick={() => setMobileMenuOpen(false)}>♡ My Wishlist</Link>
                     <Link to="/profile" style={styles.mobileNavLink} onClick={() => setMobileMenuOpen(false)}>📦 My Orders</Link>
                     <span style={styles.mobileUsername}>Logged in as: <b>{user.name}</b></span>
                     <button style={styles.mobileLogoutBtn} onClick={() => { setMobileMenuOpen(false); handleLogout(); }}>Logout</button>
                   </>
-                ) : (
-                  <div style={styles.mobileAuthRow}>
-                    <Link to="/login" style={styles.mobileLoginBtn} onClick={() => setMobileMenuOpen(false)}>Login</Link>
-                    <Link to="/register" style={styles.mobileRegisterBtn} onClick={() => setMobileMenuOpen(false)}>Sign Up</Link>
-                  </div>
                 )}
               </div>
             </div>
@@ -139,15 +134,10 @@ const Navbar = () => {
           {totalItems > 0 && <span key={totalItems} className="cart-count-pop" style={styles.badge}>{totalItems}</span>}
         </Link>
 
-        {user ? (
+        {user && (
           <>
             <span style={styles.username}>Hi, {user.name?.split(' ')[0]}</span>
             <button style={styles.logoutBtn} className="premium-button" onClick={handleLogout}>Logout</button>
-          </>
-        ) : (
-          <>
-            <Link to="/login" style={styles.link} className="premium-link">Login</Link>
-            <Link to="/register" style={styles.registerBtn} className="premium-button">Sign Up</Link>
           </>
         )}
       </div>
