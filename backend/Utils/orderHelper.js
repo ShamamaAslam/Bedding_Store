@@ -12,6 +12,17 @@ const VALID_COUPONS = {
 
 const DELIVERY_CHARGE = 250;
 
+const normalizePakistaniMobile = (value = '') => {
+  let digits = String(value || '').replace(/\D/g, '');
+  if (digits.startsWith('0092')) digits = digits.slice(2);
+  if (digits.startsWith('92') && digits.length === 12) digits = digits;
+  else if (digits.startsWith('03') && digits.length === 11) digits = `92${digits.slice(1)}`;
+  else if (digits.startsWith('3') && digits.length === 10) digits = `92${digits}`;
+  else return null;
+
+  return /^923\d{9}$/.test(digits) ? `+${digits}` : null;
+};
+
 const normalizeSizeName = (value = '') => String(value).trim().toLowerCase();
 
 const getProductUnitPrice = (product, selectedSize = '', storeSalePercent = 0) => {
@@ -192,6 +203,7 @@ Wajahat Fabrics Team`;
 module.exports = {
   VALID_COUPONS,
   DELIVERY_CHARGE,
+  normalizePakistaniMobile,
   getProductUnitPrice,
   calculateSecureOrderTotal,
   decrementProductStock,

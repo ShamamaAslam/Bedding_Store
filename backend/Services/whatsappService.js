@@ -33,10 +33,29 @@ const sendText = async (chatId, text) => {
   return true;
 };
 
+const { handleWhatsappMessage } = require('./whatsappOrderBot');
+
 const getCustomerChatId = (phone) => {
   const digits = normalizePhone(phone);
   if (digits.length < 10) return null;
   return `${digits}@c.us`;
+};
+
+const resolveLidToPhone = async (lid) => {
+  if (!isConfigured() || !lid || !lid.endsWith('@lid')) return '';
+  try {
+    const baseUrl = process.env.WAHA_BASE_URL.replace(/\/+$/, '');
+    const session = process.env.WAHA_SESSION || 'default';
+    const resp = await axios.get(`${baseUrl}/api/${encodeURIComponent(session)}/lids/${encodeURIComponent(lid)}`, {
+      headers: { 'X-Api-Key': process.env.WAHA_API_KEY },
+      timeout: 4000
+    });
+    const pn = resp.data?.pn || resp.data?.phoneNumber || '';
+    if (pn) return normalizePhone(String(pn).replace(/@c\.us$/i, ''));
+  } catch {
+    // LID resolution endpoint may not exist on older WAHA builds; fall back gracefully
+  }
+  return '';
 };
 
 const sendOrderConfirmation = async (order) => {
@@ -49,12 +68,14 @@ const sendOrderConfirmation = async (order) => {
 
   const shortId = order._id.toString().slice(-8);
   const text = [
-    `Thank you for your order with Wajahat Fabrics!`,
-    `Order: #${shortId}`,
+    `Thank you for your order with *Wajahat Fabrics*!`,
+    `Order: *#${shortId}*`,
     `Status: ${order.orderStatus || 'Processing'}`,
     `Payment: ${order.paymentMethod} (${order.paymentStatus})`,
     `Total: Rs. ${order.totalAmount}`,
-    `Reply TRACK ${shortId} to check your order status.`
+    ``,
+    `Reply *TRACK ${shortId}* to check your order status.`,
+    `Reply *MENU* to browse & place new orders right on WhatsApp! 🛍️`
   ].join('\n');
 
   return sendText(chatId, text);
@@ -128,7 +149,13 @@ const sendSupportReply = async ({ from, body }) => {
     return false;
   }
 
-  const reply = await buildSupportReply({ body, from });
+  let senderPhone = from.endsWith('@c.us') ? normalizePhone(from.slice(0, -5)) : '';
+  if (!senderPhone && from.endsWith('@lid')) {
+    senderPhone = await resolveLidToPhone(from);
+  }
+
+  const reply = await handleWhatsappMessage({ chatId: from, body, senderPhone });
+  if (!reply) return false;
   return sendText(from, reply);
 };
 
@@ -137,7 +164,9 @@ module.exports = {
   getCustomerChatId,
   isConfigured,
   normalizePhone,
+  resolveLidToPhone,
   sendOrderConfirmation,
   sendOrderStatusUpdate,
-  sendSupportReply
+  sendSupportReply,
+  sendText
 };

@@ -4,7 +4,8 @@ const Product = require('../Models/Products');
 const {
   calculateSecureOrderTotal,
   decrementProductStock,
-  sendOrderConfirmationEmail
+  sendOrderConfirmationEmail,
+  normalizePakistaniMobile
 } = require('../Utils/orderHelper');
 const { sendOrderConfirmation, sendOrderStatusUpdate } = require('../Services/whatsappService');
 
@@ -52,6 +53,14 @@ const createOrder = async (req, res) => {
       return res.status(400).json({
         success: false,
         message: 'Please complete all required shipping address and contact fields.'
+      });
+    }
+
+    const normalizedPhone = normalizePakistaniMobile(shippingAddress.phone);
+    if (!normalizedPhone) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please enter a valid Pakistani mobile number starting with +92 3XX XXXXXXX.'
       });
     }
 
@@ -103,7 +112,8 @@ const createOrder = async (req, res) => {
       totalAmount: calculatedAmountData.payableTotal, // Securely calculated total
       shippingAddress: {
         ...shippingAddress,
-        email: resolvedEmail
+        email: resolvedEmail,
+        phone: normalizedPhone
       },
       whatsappOptIn: whatsappOptIn === true,
       paymentMethod,

@@ -40,6 +40,14 @@ const PAKISTAN_CITIES = {
   'Azad Jammu and Kashmir': ['Muzaffarabad', 'Mirpur', 'Kotli']
 };
 
+const extractPkLocalDigits = (raw = '') => {
+  let digits = String(raw || '').replace(/\D/g, '');
+  if (digits.startsWith('0092')) digits = digits.slice(4);
+  else if (digits.startsWith('92')) digits = digits.slice(2);
+  else if (digits.startsWith('0')) digits = digits.slice(1);
+  return digits.slice(0, 10);
+};
+
 const CheckoutForm = () => {
   const { cartItems, totalPrice, clearCart, appliedCoupon: coupon, applyCoupon, clearCoupon, refreshCartPrices } = useCart();
   const { user } = useAuth();
@@ -50,7 +58,7 @@ const CheckoutForm = () => {
   const [formData, setFormData] = useState({
     fullName: user?.name || '',
     email: user?.email || '',
-    phone: user?.phone || '',
+    phone: extractPkLocalDigits(user?.phone || ''),
     street: user?.address?.street || '',
     state: user?.address?.state || '',
     city: user?.address?.city || '',
@@ -69,7 +77,7 @@ const CheckoutForm = () => {
       ...prev,
       fullName: prev.fullName || user.name || '',
       email: prev.email || user.email || '',
-      phone: prev.phone || user.phone || ''
+      phone: prev.phone || extractPkLocalDigits(user.phone || '')
     }));
   }, [user]);
 
@@ -127,6 +135,10 @@ const CheckoutForm = () => {
 
   const handleChange = (e) => setFormData({ ...formData, [e.target.name]: e.target.value });
 
+  const handlePhoneChange = (e) => {
+    setFormData((prev) => ({ ...prev, phone: extractPkLocalDigits(e.target.value) }));
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setCardError('');
@@ -138,6 +150,14 @@ const CheckoutForm = () => {
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
+
+    const pkLocalDigits = extractPkLocalDigits(formData.phone);
+    if (!/^3\d{9}$/.test(pkLocalDigits)) {
+      setSubmitMessage({ type: 'error', text: 'Please enter a valid Pakistani mobile number (e.g. +92 3001234567).' });
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    const fullPkPhone = `+92${pkLocalDigits}`;
 
     setLoading(true);
 
@@ -161,7 +181,7 @@ const CheckoutForm = () => {
         city: formData.city,
         state: formData.state,
         pincode: formData.pincode.trim(),
-        phone: formData.phone.trim()
+        phone: fullPkPhone
       },
       whatsappOptIn: formData.whatsappOptIn,
       paymentMethod: formData.paymentMethod,
@@ -321,17 +341,40 @@ const CheckoutForm = () => {
                   />
                 </div>
                 <div style={styles.formGroup}>
-                  <label style={styles.label}>Phone / WhatsApp Number *</label>
-                  <input
-                    type="tel"
-                    name="phone"
-                    value={formData.phone}
-                    onChange={handleChange}
-                    required
-                    placeholder="03XX-XXXXXXX"
-                    autoComplete="tel"
-                    style={styles.input}
-                  />
+                  <label style={styles.label}>Phone / WhatsApp Number (Pakistan) *</label>
+                  <div style={{ display: 'flex', alignItems: 'stretch', width: '100%' }}>
+                    <span style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      padding: '0 12px',
+                      backgroundColor: '#f3ede3',
+                      border: '1px solid #d9c9b7',
+                      borderRight: 'none',
+                      borderRadius: '10px 0 0 10px',
+                      fontSize: '14px',
+                      fontWeight: 700,
+                      color: '#1b2b2f',
+                      whiteSpace: 'nowrap'
+                    }}>
+                      🇵🇰 +92
+                    </span>
+                    <input
+                      type="tel"
+                      name="phone"
+                      inputMode="numeric"
+                      value={formData.phone}
+                      onChange={handlePhoneChange}
+                      required
+                      maxLength={14}
+                      placeholder="3001234567"
+                      autoComplete="tel-national"
+                      style={{ ...styles.input, borderRadius: '0 10px 10px 0', flex: 1 }}
+                    />
+                  </div>
+                  <span style={{ display: 'block', fontSize: '11.5px', color: '#7a6c5f', marginTop: '4px' }}>
+                    Pakistani mobile number only (10 digits after +92, e.g. 3001234567)
+                  </span>
                 </div>
               </div>
 

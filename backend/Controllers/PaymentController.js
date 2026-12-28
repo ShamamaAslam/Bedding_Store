@@ -5,7 +5,8 @@ const crypto = require('crypto');
 const {
   calculateSecureOrderTotal,
   decrementProductStock,
-  sendOrderConfirmationEmail
+  sendOrderConfirmationEmail,
+  normalizePakistaniMobile
 } = require('../Utils/orderHelper');
 const { sendOrderConfirmation } = require('../Services/whatsappService');
 
@@ -62,6 +63,14 @@ const createPayfastSession = async (req, res) => {
       });
     }
 
+    const normalizedPhone = normalizePakistaniMobile(orderPayload.shippingAddress?.phone);
+    if (!normalizedPhone) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please enter a valid Pakistani mobile number starting with +92 3XX XXXXXXX.'
+      });
+    }
+
     // 1. Recalculate and validate prices/coupons securely on backend
     let calculatedAmountData;
     try {
@@ -110,7 +119,8 @@ const createPayfastSession = async (req, res) => {
       totalAmount: calculatedAmountData.payableTotal,
       shippingAddress: {
         ...orderPayload.shippingAddress,
-        email: resolvedEmail
+        email: resolvedEmail,
+        phone: normalizedPhone
       },
       whatsappOptIn: orderPayload.whatsappOptIn === true,
       paymentMethod: 'Card', // Map to Card

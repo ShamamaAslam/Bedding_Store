@@ -48,6 +48,10 @@ const receiveWebhook = async (req, res) => {
   if (!event.payload.from.endsWith('@c.us') && !event.payload.from.endsWith('@lid')) {
     return res.status(200).json({ success: true, ignored: true });
   }
+  const messageBody = String(event.payload.body || '').trim();
+  if (!messageBody) {
+    return res.status(200).json({ success: true, ignored: true });
+  }
   if (!isConfigured()) {
     return res.status(503).json({ success: false, message: 'WAHA API connection is not configured.' });
   }
@@ -57,24 +61,24 @@ const receiveWebhook = async (req, res) => {
     return res.status(200).json({ success: true, duplicate: true });
   }
 
-  try {
-    await sendSupportReply({
-      from: event.payload.from,
-      body: event.payload.body
-    });
-
-    if (messageId) {
-      processedMessageIds.add(messageId);
-      if (processedMessageIds.size > MAX_PROCESSED_MESSAGE_IDS) {
-        processedMessageIds.delete(processedMessageIds.values().next().value);
-      }
+  if (messageId) {
+    processedMessageIds.add(messageId);
+    if (processedMessageIds.size > MAX_PROCESSED_MESSAGE_IDS) {
+      processedMessageIds.delete(processedMessageIds.values().next().value);
     }
-
-    return res.status(200).json({ success: true });
-  } catch (error) {
-    console.error('WAHA inbound message handling failed:', error.message);
-    return res.status(503).json({ success: false, message: 'Unable to process WhatsApp message.' });
   }
+
+  // Acknowledge immediately so WAHA never times out or retries while Gemini processes the message
+  res.status(200).json({ success: true, accepted: true });
+
+  setImmediate(() => {
+    sendSupportReply({
+      from: event.payload.from,
+      body: messageBody
+    }).catch((error) => {
+      console.error('WAHA inbound AI ordering handling failed:', error.message);
+    });
+  });
 };
 
 module.exports = { receiveWebhook };
