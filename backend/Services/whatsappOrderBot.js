@@ -17,8 +17,68 @@ const {
 } = require('../Utils/orderHelper');
 
 const EMAIL_REGEX = /^\S+@\S+\.\S+$/;
-const AI_TIMEOUT_MS = 12000;
+const AI_TIMEOUT_MS = 15000;
 const PENDING_ORDER_TTL_MS = 30 * 60 * 1000;
+const MAX_IMAGES_PER_REPLY = 4;
+
+const toWhatsappFormatting = (text = '') =>
+  String(text || '')
+    .replace(/\*\*(.+?)\*\*/g, '*$1*')
+    .replace(/^#{1,3}\s+(.+)$/gm, '*$1*')
+    .trim();
+
+const buildImageCaption = (product, { listIndex = null, storeSalePercent = 0, imageColor = '' } = {}) => {
+  const unitPrice = getProductUnitPrice(product, product.sizes?.[0] || '', storeSalePercent);
+  const title = listIndex ? `*#${listIndex} ${product.name}*` : `*${product.name}*`;
+  const lines = [title, `Price: *${formatPkr(unitPrice)}*${imageColor ? ` | ${imageColor}` : ''}`];
+
+  const metaParts = [];
+  if (Array.isArray(product.sizes) && product.sizes.length > 0) {
+    metaParts.push(`Sizes: ${product.sizes.slice(0, 3).join(', ')}`);
+  }
+  if (!imageColor && Array.isArray(product.colors) && product.colors.length > 0) {
+    metaParts.push(`Colors: ${product.colors.slice(0, 3).join(', ')}`);
+  }
+  if (metaParts.length > 0) lines.push(metaParts.join(' | '));
+
+  const actionHint = listIndex
+    ? `Reply *"${listIndex} add karo"* to add to cart!`
+    : `Reply *"add ${product.name}"* to order!`;
+  lines.push(actionHint);
+  return lines.join('\n');
+};
+
+const queueProductImages = (imagesToSend, product, { listIndex = null, maxImages = 1, storeSalePercent = 0 } = {}) => {
+  if (!Array.isArray(imagesToSend) || !product || !Array.isArray(product.images)) return 0;
+  const remainingGlobal = MAX_IMAGES_PER_REPLY - imagesToSend.length;
+  if (remainingGlobal <= 0) return 0;
+
+  const limit = Math.max(0, Math.min(maxImages, remainingGlobal));
+  let added = 0;
+
+  for (const img of product.images) {
+    if (added >= limit) break;
+    const url = String(img?.url || '').trim();
+    if (!url) continue;
+    const productId = String(product._id);
+    const duplicate = imagesToSend.some((item) => item.productId === productId && item.imageUrl === url);
+    if (duplicate) continue;
+
+    imagesToSend.push({
+      productId,
+      name: product.name,
+      imageUrl: url,
+      caption: buildImageCaption(product, {
+        listIndex,
+        storeSalePercent,
+        imageColor: img?.color || ''
+      })
+    });
+    added += 1;
+  }
+
+  return added;
+};
 
 const getDigits = (value) => String(value || '').replace(/\D/g, '');
 
@@ -231,11 +291,12 @@ const saveLastProductsList = async (session, products = []) => {
       colors: Array.isArray(p.colors) ? p.colors.filter(Boolean) : [],
       stock: Number(p.stock || 0),
       slug: p.slug || String(p._id),
+      imageCount: Array.isArray(p.images) ? p.images.filter((img) => img?.url).length : 0,
       url: `${baseUrl}/products/${p.slug || p._id}`
     };
   });
 
-  session.lastProducts = mapped.map(({ url, ...rest }) => rest);
+  session.lastProducts = mapped.map(({ url, imageCount, ...rest }) => rest);
   return mapped;
 };
 
@@ -354,6 +415,18 @@ const whatsappTools = [{
       parameters: { type: 'OBJECT', properties: {} }
     },
     {
+      name: 'send_product_image',
+      description: 'Send real product photo(s) from Wajahat Fabrics directly to the customer on WhatsApp. Call this whenever the user asks for a picture, photo, pic, image, tasveer, or more photos of a product (e.g. "2 ki picture dikhao" or "is ki aur photos bhejo").',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          productRef: { type: 'STRING', description: 'List number ("1", "2"), MongoDB productId, or product name' },
+          maxImages: { type: 'NUMBER', description: 'Number of photos to send for this product (1 to 4, default 3)' }
+        },
+        required: ['productRef']
+      }
+    },
+    {
       name: 'add_to_cart',
       description: 'Add a product to the customer WhatsApp cart using its list number (e.g. "1"), productId, or name.',
       parameters: {
@@ -449,7 +522,7 @@ const buildSystemPrompt = (session, resolvedSenderPhone) => {
     : 'NO';
 
   return `You are the official WhatsApp Shopping & Ordering Assistant for *Wajahat Fabrics* (WF Bedding Store, Lahore, Pakistan | Support: +92 327 6354709).
-Reply concisely in clean WhatsApp formatting (*bold*, numbered lists, PKR prices like Rs. 1,600). Match the customer's language (warm English or natural Roman Urdu).
+Reply concisely in clean WhatsApp formatting (single *bold* ONLY — never **double bold**, numbered lists, PKR prices like Rs. 1,600). Match the customer's language (warm English or natural Roman Urdu).
 Keep responses short and easy to read on a mobile screen.
 
 Store details:
@@ -466,7 +539,8 @@ Live Session State:
 - Pending Order Waiting CONFIRM: ${pendingState}
 
 Strict Workflow Rules:
-1. ALWAYS use 'search_products' or 'get_recommendations' before listing products — NEVER invent products or prices. Show products numbered (1, 2, 3...) with price and size/color info if available.
+1. ALWAYS use 'search_products' or 'get_recommendations' before listing products — NEVER invent products or prices. Show products numbered (1, 2, 3...) with price and size/color info if available. Real product photos for the top results are attached automatically below your reply — briefly mention that photos are attached below (never output fake URLs or markdown images).
+1b. Whenever the customer asks to see a picture/photo/pic/tasveer/more angles of any product (e.g. "2 ki pic dikhao", "photo bhejo"), ALWAYS call 'send_product_image' with its list number or name.
 2. When the user says "1 add karo" or names a product to buy, call 'add_to_cart' and confirm cart + ask if they want more items or to checkout.
 3. To place a Cash on Delivery order in WhatsApp, collect ALL required fields: *Full Name, Email Address, Pakistani Phone Number (+92 3XX XXXXXXX), Street Address, City, Province* (pincode optional). If any field is missing, politely ask ONLY for the missing fields.
 4. Once all required fields are collected and cart is non-empty, call 'prepare_order' and show the returned summary clearly asking the customer to reply *CONFIRM*.
@@ -518,7 +592,7 @@ const runTrackOrder = async ({ orderId, phone, resolvedSenderPhone, session }) =
   };
 };
 
-const runBotTool = async (name, args = {}, { session, resolvedSenderPhone, userText }) => {
+const runBotTool = async (name, args = {}, { session, resolvedSenderPhone, userText, imagesToSend = [] }) => {
   try {
     if (name === 'search_products') {
       const query = { isActive: true, stock: { $gt: 0 } };
@@ -576,7 +650,11 @@ const runBotTool = async (name, args = {}, { session, resolvedSenderPhone, userT
       }
 
       const saved = await saveLastProductsList(session, products);
-      return { success: true, count: saved.length, products: saved };
+      let queuedCount = 0;
+      products.slice(0, MAX_IMAGES_PER_REPLY).forEach((p, idx) => {
+        queuedCount += queueProductImages(imagesToSend, p, { listIndex: idx + 1, maxImages: 1, storeSalePercent });
+      });
+      return { success: true, count: saved.length, attachedPhotos: queuedCount, products: saved };
     }
 
     if (name === 'get_recommendations') {
@@ -585,8 +663,45 @@ const runBotTool = async (name, args = {}, { session, resolvedSenderPhone, userT
         .sort({ purchases: -1, views: -1 })
         .limit(6)
         .lean();
+      const storeConfig = await StoreConfig.getOrCreateConfig().catch(() => null);
+      const storeSalePercent = storeConfig?.storeSalePercent || 0;
       const saved = await saveLastProductsList(session, trending);
-      return { success: true, count: saved.length, products: saved };
+      let queuedCount = 0;
+      trending.slice(0, MAX_IMAGES_PER_REPLY).forEach((p, idx) => {
+        queuedCount += queueProductImages(imagesToSend, p, { listIndex: idx + 1, maxImages: 1, storeSalePercent });
+      });
+      return { success: true, count: saved.length, attachedPhotos: queuedCount, products: saved };
+    }
+
+    if (name === 'send_product_image') {
+      const product = await resolveProductFromRef(session, args.productRef);
+      if (!product) {
+        return { success: false, message: 'Product not found. Search products first and select by list number or name.' };
+      }
+
+      const validUrls = Array.isArray(product.images) ? product.images.filter((img) => img?.url) : [];
+      if (validUrls.length === 0) {
+        return { success: false, message: `${product.name} ki photos abhi upload nahi hain.` };
+      }
+
+      const storeConfig = await StoreConfig.getOrCreateConfig().catch(() => null);
+      const storeSalePercent = storeConfig?.storeSalePercent || 0;
+      const savedEntry = (session.lastProducts || []).find((p) => String(p.productId) === String(product._id));
+      const requestedMax = Math.max(1, Math.min(MAX_IMAGES_PER_REPLY, Math.round(Number(args.maxImages) || 3)));
+      const queuedCount = queueProductImages(imagesToSend, product, {
+        listIndex: savedEntry?.index || null,
+        maxImages: requestedMax,
+        storeSalePercent
+      });
+      return {
+        success: queuedCount > 0,
+        product: product.name,
+        queuedImages: queuedCount,
+        availableImages: validUrls.length,
+        message: queuedCount > 0
+          ? `${queuedCount} photo(s) of ${product.name} queued to send on WhatsApp.`
+          : 'Photos are already attached to this reply.'
+      };
     }
 
     if (name === 'add_to_cart') {
@@ -803,6 +918,7 @@ const runGeminiWhatsappAgent = async ({ session, userText, resolvedSenderPhone }
   const systemInstruction = buildSystemPrompt(session, resolvedSenderPhone);
   let lastError = null;
   let directFinalReply = null;
+  const imagesToSend = [];
 
   const snapshot = {
     phone: session.phone,
@@ -814,7 +930,7 @@ const runGeminiWhatsappAgent = async ({ session, userText, resolvedSenderPhone }
   };
 
   for (const modelName of GEMINI_MODELS_BY_PRIORITY) {
-    // Restore session state before retrying a fallback model so failed turns never double-add items
+    // Restore session state before retrying a fallback model so failed turns never double-add items or duplicate images
     session.phone = snapshot.phone;
     session.cart = JSON.parse(JSON.stringify(snapshot.cart));
     session.couponCode = snapshot.couponCode;
@@ -822,6 +938,7 @@ const runGeminiWhatsappAgent = async ({ session, userText, resolvedSenderPhone }
     session.lastProducts = JSON.parse(JSON.stringify(snapshot.lastProducts));
     session.pendingOrder = snapshot.pendingOrder ? JSON.parse(JSON.stringify(snapshot.pendingOrder)) : undefined;
     directFinalReply = null;
+    imagesToSend.length = 0;
 
     try {
       const model = genAI.getGenerativeModel({
@@ -857,12 +974,13 @@ const runGeminiWhatsappAgent = async ({ session, userText, resolvedSenderPhone }
             const toolResult = await runBotTool(call.name, call.args || {}, {
               session,
               resolvedSenderPhone,
-              userText
+              userText,
+              imagesToSend
             });
 
             // Return deterministic receipt directly on order confirmation to prevent hallucinated IDs/totals
             if (call.name === 'confirm_order' && toolResult?.success && toolResult?.message) {
-              return toolResult.message;
+              return { text: toolResult.message, images: [] };
             }
             if (call.name === 'prepare_order' && toolResult?.success && toolResult?.summaryText) {
               directFinalReply = toolResult.summaryText;
@@ -874,17 +992,20 @@ const runGeminiWhatsappAgent = async ({ session, userText, resolvedSenderPhone }
           }
 
           if (directFinalReply) {
-            return directFinalReply;
+            return { text: directFinalReply, images: [] };
           }
 
           workingContents.push({ role: 'user', parts: responseParts });
         } else {
           const text = String(response.text() || '').trim();
-          return text || buildMenuText();
+          return { text: text || buildMenuText(), images: imagesToSend };
         }
       }
 
-      return 'I updated your request! Reply *CART* to check your cart or *MENU* to see options.';
+      return {
+        text: 'I updated your request! Reply *CART* to check your cart or *MENU* to see options.',
+        images: imagesToSend
+      };
     } catch (err) {
       console.warn(`WhatsApp Gemini (${modelName}) failed:`, err.message);
       lastError = err;
@@ -931,6 +1052,7 @@ const processWhatsappMessage = async ({ chatId, userText, senderPhone = '' }) =>
   const lower = userText.toLowerCase();
 
   let replyText = '';
+  let replyImages = [];
 
   // Instant zero-latency deterministic commands
   if (/^(confirm|yes confirm|confirm order|haan confirm|han confirm)$/i.test(userText) && hasActivePendingOrder(session)) {
@@ -939,7 +1061,7 @@ const processWhatsappMessage = async ({ chatId, userText, senderPhone = '' }) =>
   } else if (/^(cancel|cancel order)$/i.test(userText) && hasActivePendingOrder(session)) {
     session.pendingOrder = undefined;
     replyText = 'Pending order cancel kar diya gaya hai. Aapke items cart mein mehfooz hain (*CART* likh kar dekh sakte hain ya *CLEAR* se khali kar dein).';
-  } else if (/^(menu|hi|hello|hey|salam|assalam[\s-]*o[\s-]*alaikum|start|help)$/i.test(userText)) {
+  } else if (/^(menu|start|help)$/i.test(userText)) {
     replyText = buildMenuText();
   } else if (/^cart$/i.test(userText)) {
     const summary = await getCartPricingSummary(session);
@@ -962,9 +1084,11 @@ const processWhatsappMessage = async ({ chatId, userText, senderPhone = '' }) =>
   } else if (/^support$/i.test(userText)) {
     replyText = 'Hamari support team se contact karein: *+92 327 6354709*\nYa website visit karein: ' + getStoreBaseUrl() + '/contact';
   } else {
-    // Full AI Shopping & Ordering Agent
+    // Full AI Shopping & Ordering Agent (greetings included for natural Gemini replies)
     try {
-      replyText = await runGeminiWhatsappAgent({ session, userText, resolvedSenderPhone });
+      const agentResult = await runGeminiWhatsappAgent({ session, userText, resolvedSenderPhone });
+      replyText = typeof agentResult === 'string' ? agentResult : agentResult?.text || '';
+      replyImages = Array.isArray(agentResult?.images) ? agentResult.images : [];
     } catch (aiErr) {
       console.warn('WhatsApp AI bot fallback used:', aiErr.message);
       if (lower.includes('order') || lower.includes('track')) {
@@ -975,15 +1099,18 @@ const processWhatsappMessage = async ({ chatId, userText, senderPhone = '' }) =>
     }
   }
 
+  replyText = toWhatsappFormatting(replyText);
+
   session.history.push({ role: 'user', content: userText, ts: new Date() });
   session.history.push({ role: 'assistant', content: replyText, ts: new Date() });
   await session.save();
 
-  return replyText;
+  return { text: replyText, images: replyImages };
 };
 
 module.exports = {
   handleWhatsappMessage,
   buildMenuText,
-  normalizePhone
+  normalizePhone,
+  toWhatsappFormatting
 };
