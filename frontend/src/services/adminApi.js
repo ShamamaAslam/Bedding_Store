@@ -72,3 +72,10 @@ export const saveAdminCoupon = (data) => AdminAPI.post('/store/admin/coupons', d
 export const deleteAdminCoupon = (id) => AdminAPI.delete(`/store/admin/coupons/${id}`);
 export const getAdminStorageStats = () => AdminAPI.get('/store/admin/storage-stats');
 export const migrateAdminUploads = () => AdminAPI.post('/store/admin/migrate-uploads');
+
+// ── Admin Complaints & Support Tickets ────────────────────
+export const getAdminTickets = (params) => AdminAPI.get('/support/admin/tickets', { params });
+export const updateAdminTicket = (id, data) => AdminAPI.patch(`/support/admin/tickets/${id}`, data);
+export const replyAdminTicketWhatsapp = (id, data) => AdminAPI.post(`/support/admin/tickets/${id}/reply-whatsapp`, data);
+export const resumeAdminTicketBot = (id, data) => AdminAPI.post(`/support/admin/tickets/${id}/resume-bot`, data);
+export const deleteAdminTicket = (id) => AdminAPI.delete(`/support/admin/tickets/${id}`);

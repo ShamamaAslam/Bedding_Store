@@ -51,6 +51,11 @@ const whatsappSessionSchema = new mongoose.Schema({
     expiresAt: Date
   },
   history: { type: [whatsappMessageSchema], default: [] },
+  humanTakeover: { type: Boolean, default: false },
+  humanTakeoverUntil: { type: Date, default: null },
+  activeTicketId: { type: mongoose.Schema.Types.ObjectId, ref: 'SupportTicket', default: null },
+  awaitingRatingForOrderId: { type: mongoose.Schema.Types.ObjectId, ref: 'Order', default: null },
+  awaitingRatingShortId: { type: String, default: '' },
   updatedAt: { type: Date, default: Date.now }
 });
 

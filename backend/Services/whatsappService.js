@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const Order = require('../Models/Order');
 const StoredImage = require('../Models/StoredImage');
+const WhatsappSession = require('../Models/WhatsappSession');
 
 let sharp = null;
 try {
@@ -292,6 +293,45 @@ const sendOrderStatusUpdate = async (order) => {
   );
 };
 
+const sendDeliveryFeedbackRequest = async (order) => {
+  if (!order?.whatsappOptIn) return false;
+  const digits = normalizePhone(order.shippingAddress?.phone);
+  if (digits.length < 10) return false;
+
+  // Prefer the customer's existing session chatId (handles WhatsApp @lid privacy IDs)
+  const existingSession = await WhatsappSession.findOne({ phone: digits }).sort({ updatedAt: -1 });
+  const targetChatId = existingSession?.chatId || `${digits}@c.us`;
+  const shortId = order._id.toString().slice(-8);
+
+  if (existingSession) {
+    existingSession.awaitingRatingForOrderId = order._id;
+    existingSession.awaitingRatingShortId = shortId;
+    await existingSession.save().catch(() => {});
+  } else {
+    await WhatsappSession.findOneAndUpdate(
+      { chatId: targetChatId },
+      {
+        $set: {
+          phone: digits,
+          awaitingRatingForOrderId: order._id,
+          awaitingRatingShortId: shortId
+        }
+      },
+      { upsert: true }
+    ).catch(() => {});
+  }
+
+  return sendText(
+    targetChatId,
+    [
+      `Assalam-o-Alaikum! Aapka *Wajahat Fabrics* order *#${shortId}* deliver ho gaya hai. 🎉`,
+      ``,
+      `Aapka experience kaisa raha? Please *1 se 5* tak reply karein (e.g. *5* excellent ke liye, ya *2* agar koi issue tha).`,
+      `Agar koi problem aayi ho to seedha *HUMAN* likh dein — hamari team foran madad karegi!`
+    ].join('\n')
+  );
+};
+
 const buildSupportReply = async ({ body, from }) => {
   const normalizedBody = String(body || '').trim();
   const lowerBody = normalizedBody.toLowerCase();
@@ -378,6 +418,7 @@ module.exports = {
   normalizePhone,
   resolveLidToPhone,
   sendImage,
+  sendDeliveryFeedbackRequest,
   sendOrderConfirmation,
   sendOrderStatusUpdate,
   sendProductImages,

@@ -23,7 +23,12 @@ import {
   saveAdminCoupon,
   deleteAdminCoupon,
   getAdminStorageStats,
-  migrateAdminUploads
+  migrateAdminUploads,
+  getAdminTickets,
+  updateAdminTicket,
+  replyAdminTicketWhatsapp,
+  resumeAdminTicketBot,
+  deleteAdminTicket
 } from '../services/adminApi';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -249,6 +254,15 @@ const AdminPanel = () => {
   const [couponForm, setCouponForm] = useState({ code: '', discountPercent: '', description: '' });
   const [couponSaving, setCouponSaving] = useState(false);
 
+  // ── Support / Complaints Tickets State ───────────────────
+  const [tickets, setTickets] = useState([]);
+  const [ticketCounts, setTicketCounts] = useState({ open: 0, inProgress: 0, resolved: 0, humanPausedCount: 0 });
+  const [ticketFilter, setTicketFilter] = useState('All');
+  const [ticketsLoading, setTicketsLoading] = useState(false);
+  const [ticketDraftNotes, setTicketDraftNotes] = useState({});
+  const [ticketReplyDrafts, setTicketReplyDrafts] = useState({});
+  const [ticketBusyId, setTicketBusyId] = useState('');
+
   const [newCategory, setNewCategory] = useState({ name: '', description: '', image: '' });
   const [newCategoryImageFile, setNewCategoryImageFile] = useState(null);
   const [quickCategoryName, setQuickCategoryName] = useState('');
@@ -341,7 +355,88 @@ const AdminPanel = () => {
     if (tab === 'campaigns') loadAudience();
     if (tab === 'room_stylist') loadRoomConfig();
     if (tab === 'storage') loadStorageAndCoupons();
+    if (tab === 'support') loadTickets(ticketFilter);
   }, [tab]);
+
+  const loadTickets = async (statusFilter = ticketFilter) => {
+    try {
+      setTicketsLoading(true);
+      const params = statusFilter && statusFilter !== 'All' ? { status: statusFilter } : undefined;
+      const res = await getAdminTickets(params);
+      if (res?.data?.success) {
+        const list = res.data.tickets || [];
+        setTickets(list);
+        setTicketCounts(res.data.counts || { open: 0, inProgress: 0, resolved: 0, humanPausedCount: 0 });
+        setTicketDraftNotes((prev) => {
+          const next = { ...prev };
+          list.forEach((t) => {
+            if (next[t._id] === undefined) next[t._id] = t.adminNotes || '';
+          });
+          return next;
+        });
+      }
+    } catch (err) {
+      flash('❌ ' + getApiErrorText(err), 'error');
+    } finally {
+      setTicketsLoading(false);
+    }
+  };
+
+  const handleUpdateTicket = async (ticketId, updates) => {
+    setTicketBusyId(ticketId);
+    try {
+      const res = await updateAdminTicket(ticketId, updates);
+      flash(`✅ ${res.data?.message || 'Ticket updated'}`);
+      await loadTickets(ticketFilter);
+    } catch (err) {
+      flash('❌ ' + getApiErrorText(err), 'error');
+    } finally {
+      setTicketBusyId('');
+    }
+  };
+
+  const handleReplyTicketWhatsapp = async (ticketId) => {
+    const text = String(ticketReplyDrafts[ticketId] || '').trim();
+    if (!text) return;
+    setTicketBusyId(ticketId);
+    try {
+      const res = await replyAdminTicketWhatsapp(ticketId, { message: text });
+      flash(`✅ ${res.data?.message || 'WhatsApp reply sent!'}`);
+      setTicketReplyDrafts((prev) => ({ ...prev, [ticketId]: '' }));
+      await loadTickets(ticketFilter);
+    } catch (err) {
+      flash('❌ ' + getApiErrorText(err), 'error');
+    } finally {
+      setTicketBusyId('');
+    }
+  };
+
+  const handleResumeTicketBot = async (ticketId) => {
+    setTicketBusyId(ticketId);
+    try {
+      const res = await resumeAdminTicketBot(ticketId, { notifyCustomer: true });
+      flash(`✅ ${res.data?.message || 'AI bot resumed!'}`);
+      await loadTickets(ticketFilter);
+    } catch (err) {
+      flash('❌ ' + getApiErrorText(err), 'error');
+    } finally {
+      setTicketBusyId('');
+    }
+  };
+
+  const handleDeleteTicket = async (ticketId) => {
+    if (!window.confirm('Delete this support ticket permanently?')) return;
+    setTicketBusyId(ticketId);
+    try {
+      const res = await deleteAdminTicket(ticketId);
+      flash(`🗑️ ${res.data?.message || 'Ticket deleted'}`);
+      await loadTickets(ticketFilter);
+    } catch (err) {
+      flash('❌ ' + getApiErrorText(err), 'error');
+    } finally {
+      setTicketBusyId('');
+    }
+  };
 
   // Live presence monitor on Customers tab (synced to server clock)
   useEffect(() => {
@@ -1140,6 +1235,7 @@ const AdminPanel = () => {
           { id: 'products', label: '🛍️ Products' },
           { id: 'categories', label: '📦 Categories' },
           { id: 'orders', label: '📋 Orders' },
+          { id: 'support', label: '🎧 Complaints & Support' },
           { id: 'users', label: '👥 Customers' },
           { id: 'room_stylist', label: '🎨 AI Room Stylist' },
           { id: 'campaigns', label: '📧 Offer Emails (Brevo)' },
@@ -2942,6 +3038,183 @@ const AdminPanel = () => {
                 </table>
               </div>
             </div>
+          </>
+        )}
+
+        {/* ── COMPLAINTS & SUPPORT TAB ── */}
+        {tab === 'support' && (
+          <>
+            <div style={s.header}>
+              <div>
+                <h2 style={s.heading}>🎧 Complaints & Customer Support</h2>
+                <div style={{ fontSize: '12.5px', color: '#666', marginTop: '4px' }}>
+                  WhatsApp complaints, low delivery ratings, human handovers, and Contact Form messages — all in one inbox.
+                </div>
+              </div>
+              <button type="button" style={s.editBtn} onClick={() => loadTickets(ticketFilter)}>
+                🔄 Refresh
+              </button>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '14px', marginBottom: '20px' }}>
+              {[
+                { label: 'Open Tickets', value: ticketCounts.open, color: '#e74c3c' },
+                { label: 'In Progress', value: ticketCounts.inProgress, color: '#e67e22' },
+                { label: 'Resolved', value: ticketCounts.resolved, color: '#0e7a6d' },
+                { label: 'Bot Paused Chats', value: ticketCounts.humanPausedCount, color: '#6c5ce7' }
+              ].map((card) => (
+                <div key={card.label} style={{ backgroundColor: '#fff', border: '1px solid #eee', borderRadius: '12px', padding: '16px' }}>
+                  <div style={{ fontSize: '11.5px', fontWeight: 'bold', color: '#666', textTransform: 'uppercase' }}>{card.label}</div>
+                  <div style={{ fontSize: '28px', fontWeight: 800, color: card.color, marginTop: '6px' }}>{card.value}</div>
+                </div>
+              ))}
+            </div>
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '16px' }}>
+              {['All', 'Open', 'In Progress', 'Resolved'].map((statusOpt) => (
+                <button
+                  key={statusOpt}
+                  type="button"
+                  onClick={() => { setTicketFilter(statusOpt); loadTickets(statusOpt); }}
+                  style={{
+                    padding: '8px 14px',
+                    borderRadius: '999px',
+                    border: '1px solid #d5dce0',
+                    backgroundColor: ticketFilter === statusOpt ? '#1a1a2e' : '#fff',
+                    color: ticketFilter === statusOpt ? '#fff' : '#333',
+                    cursor: 'pointer',
+                    fontSize: '13px',
+                    fontWeight: 600
+                  }}
+                >
+                  {statusOpt}
+                </button>
+              ))}
+            </div>
+
+            {ticketsLoading ? (
+              <div style={{ padding: '36px', textAlign: 'center', color: '#666' }}>Loading support tickets...</div>
+            ) : tickets.length === 0 ? (
+              <div style={{ ...s.formCard, textAlign: 'center', color: '#666', padding: '36px' }}>
+                No support tickets in this view. 🎉
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                {tickets.map((t) => {
+                  const sevBg = t.severity === 'high' ? '#ffe9e7' : t.severity === 'medium' ? '#fff4e5' : '#eef5f8';
+                  const sevColor = t.severity === 'high' ? '#a62c22' : t.severity === 'medium' ? '#a85a00' : '#2c5d73';
+                  const hasWhatsapp = Boolean(t.chatId || t.customerPhone);
+                  const busy = ticketBusyId === t._id;
+                  return (
+                    <div key={t._id} style={{ ...s.formCard, borderLeft: `4px solid ${t.status === 'Resolved' ? '#2ecc71' : t.severity === 'high' ? '#e74c3c' : '#f0ad4e'}` }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px', marginBottom: '10px' }}>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
+                          <span style={{ fontWeight: 800, fontSize: '15px', color: '#1a1a2e' }}>{t.ticketNumber}</span>
+                          <span style={{ padding: '3px 9px', borderRadius: '999px', fontSize: '11.5px', fontWeight: 700, backgroundColor: sevBg, color: sevColor }}>
+                            {t.severity.toUpperCase()}
+                          </span>
+                          <span style={{ padding: '3px 9px', borderRadius: '999px', fontSize: '11.5px', fontWeight: 600, backgroundColor: '#f1f3f5', color: '#333' }}>
+                            {t.category}
+                          </span>
+                          <span style={{ padding: '3px 9px', borderRadius: '999px', fontSize: '11.5px', backgroundColor: '#e8f4f8', color: '#145a73' }}>
+                            {t.source === 'whatsapp' ? '💬 WhatsApp' : t.source === 'delivery_rating' ? `⭐ Rating ${t.rating}/5` : '🌐 Contact Form'}
+                          </span>
+                          {t.isBotPaused && (
+                            <span style={{ padding: '3px 9px', borderRadius: '999px', fontSize: '11.5px', fontWeight: 700, backgroundColor: '#efeaff', color: '#5b3cc4' }}>
+                              ⏸️ AI Bot Paused
+                            </span>
+                          )}
+                        </div>
+                        <div style={{ fontSize: '12px', color: '#777' }}>
+                          {t.createdAt ? new Date(t.createdAt).toLocaleString() : ''}
+                        </div>
+                      </div>
+
+                      <div style={{ fontSize: '13px', color: '#444', marginBottom: '10px', display: 'flex', flexWrap: 'wrap', gap: '14px' }}>
+                        {t.customerName && <span><b>Name:</b> {t.customerName}</span>}
+                        {t.customerPhone && <span><b>Phone:</b> +{t.customerPhone}</span>}
+                        {t.customerEmail && <span><b>Email:</b> {t.customerEmail}</span>}
+                        {t.orderShortId && <span><b>Order:</b> #{t.orderShortId}</span>}
+                      </div>
+
+                      <div style={{ backgroundColor: '#fafafa', border: '1px solid #ececec', borderRadius: '8px', padding: '12px', fontSize: '13.5px', color: '#222', whiteSpace: 'pre-wrap', marginBottom: '12px' }}>
+                        {t.subject ? `Subject: ${t.subject}\n` : ''}{t.message}
+                      </div>
+
+                      {Array.isArray(t.followUps) && t.followUps.length > 0 && (
+                        <div style={{ marginBottom: '12px', paddingLeft: '12px', borderLeft: '2px solid #d7dfe4', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                          {t.followUps.map((f, idx) => (
+                            <div key={idx} style={{ fontSize: '12.5px', color: f.sender === 'admin' ? '#0e7a6d' : '#333' }}>
+                              <b>{f.sender === 'admin' ? 'Admin (WhatsApp):' : 'Customer:'}</b> {f.text}{' '}
+                              <span style={{ color: '#999', fontSize: '11px' }}>({f.ts ? new Date(f.ts).toLocaleString() : ''})</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'center', marginBottom: '10px' }}>
+                        <select
+                          style={{ ...s.input, width: '160px', padding: '7px 10px' }}
+                          value={t.status}
+                          disabled={busy}
+                          onChange={(e) => handleUpdateTicket(t._id, { status: e.target.value, adminNotes: ticketDraftNotes[t._id] ?? t.adminNotes })}
+                        >
+                          <option value="Open">Open</option>
+                          <option value="In Progress">In Progress</option>
+                          <option value="Resolved">Resolved</option>
+                        </select>
+                        <input
+                          style={{ ...s.input, flex: 1, minWidth: '220px', padding: '7px 10px' }}
+                          placeholder="Internal admin note (e.g. replacement dispatched)..."
+                          value={ticketDraftNotes[t._id] ?? ''}
+                          onChange={(e) => setTicketDraftNotes((prev) => ({ ...prev, [t._id]: e.target.value }))}
+                        />
+                        <button
+                          type="button"
+                          style={s.editBtn}
+                          disabled={busy}
+                          onClick={() => handleUpdateTicket(t._id, { status: t.status, adminNotes: ticketDraftNotes[t._id] ?? '' })}
+                        >
+                          Save Note
+                        </button>
+                        {t.isBotPaused && (
+                          <button
+                            type="button"
+                            style={{ ...s.saveBtn, padding: '7px 14px', fontSize: '12.5px', backgroundColor: '#5b3cc4' }}
+                            disabled={busy}
+                            onClick={() => handleResumeTicketBot(t._id)}
+                          >
+                            ▶️ Resume AI Bot
+                          </button>
+                        )}
+                        <button type="button" style={s.delBtn} disabled={busy} onClick={() => handleDeleteTicket(t._id)}>
+                          Delete
+                        </button>
+                      </div>
+
+                      {hasWhatsapp && (
+                        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', borderTop: '1px solid #f0f0f0', paddingTop: '10px' }}>
+                          <input
+                            style={{ ...s.input, flex: 1, minWidth: '220px', padding: '7px 10px' }}
+                            placeholder="Send direct WhatsApp reply to customer..."
+                            value={ticketReplyDrafts[t._id] || ''}
+                            onChange={(e) => setTicketReplyDrafts((prev) => ({ ...prev, [t._id]: e.target.value }))}
+                          />
+                          <button
+                            type="button"
+                            style={{ ...s.saveBtn, padding: '7px 16px', fontSize: '13px' }}
+                            disabled={busy || !String(ticketReplyDrafts[t._id] || '').trim()}
+                            onClick={() => handleReplyTicketWhatsapp(t._id)}
+                          >
+                            💬 Reply on WhatsApp
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </>
         )}
 

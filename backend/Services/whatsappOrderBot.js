@@ -4,7 +4,9 @@ const Category = require('../Models/Categories');
 const Order = require('../Models/Order');
 const Coupon = require('../Models/Coupon');
 const StoreConfig = require('../Models/StoreConfig');
+const SupportTicket = require('../Models/SupportTicket');
 const WhatsappSession = require('../Models/WhatsappSession');
+const { createSupportTicket, notifyOwnerWhatsapp } = require('./supportService');
 const { getGeminiClient, GEMINI_MODELS_BY_PRIORITY } = require('./aiService');
 const {
   VALID_COUPONS,
@@ -19,6 +21,7 @@ const {
 const EMAIL_REGEX = /^\S+@\S+\.\S+$/;
 const AI_TIMEOUT_MS = 15000;
 const PENDING_ORDER_TTL_MS = 30 * 60 * 1000;
+const HUMAN_TAKEOVER_MS = 24 * 60 * 60 * 1000;
 const MAX_IMAGES_PER_REPLY = 4;
 
 const toWhatsappFormatting = (text = '') =>
@@ -506,6 +509,24 @@ const whatsappTools = [{
         },
         required: ['orderId']
       }
+    },
+    {
+      name: 'create_support_ticket',
+      description: 'Create a complaint/support ticket, alert the store owner immediately on WhatsApp & email, and optionally pause the AI bot for human takeover. Call this whenever a customer reports a bad experience, damaged/wrong/missing item, late delivery, refund/return request, anger/frustration, or asks to speak to a human/manager/owner.',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          category: {
+            type: 'STRING',
+            description: "One of: 'Complaint', 'Damaged / Wrong Item', 'Late Delivery', 'Return / Refund', 'Human Support', 'Low Rating', 'General Inquiry'"
+          },
+          severity: { type: 'STRING', description: "'low', 'medium', or 'high'" },
+          summary: { type: 'STRING', description: 'Clear concise summary of the customer issue' },
+          orderId: { type: 'STRING', description: 'Optional related order ID if mentioned' },
+          pauseBot: { type: 'BOOLEAN', description: 'True (default) to pause AI bot for 24h so a human agent can take over' }
+        },
+        required: ['summary']
+      }
     }
   ]
 }];
@@ -545,7 +566,8 @@ Strict Workflow Rules:
 3. To place a Cash on Delivery order in WhatsApp, collect ALL required fields: *Full Name, Email Address, Pakistani Phone Number (+92 3XX XXXXXXX), Street Address, City, Province* (pincode optional). If any field is missing, politely ask ONLY for the missing fields.
 4. Once all required fields are collected and cart is non-empty, call 'prepare_order' and show the returned summary clearly asking the customer to reply *CONFIRM*.
 5. NEVER call 'confirm_order' unless Pending Order is YES AND the customer explicitly confirms in their current message.
-6. After 'confirm_order' succeeds, share the exact returned confirmation message with the Order ID.`;
+6. After 'confirm_order' succeeds, share the exact returned confirmation message with the Order ID.
+7. If the customer reports a bad experience (damaged/wrong/missing item, late delivery, refund/return issue, frustration/anger) OR asks to speak to a human/manager/owner, ALWAYS apologize politely and call 'create_support_ticket' with pauseBot=true. Never argue or promise unapproved refunds.`;
 };
 
 const runTrackOrder = async ({ orderId, phone, resolvedSenderPhone, session }) => {
@@ -896,6 +918,53 @@ const runBotTool = async (name, args = {}, { session, resolvedSenderPhone, userT
       });
     }
 
+    if (name === 'create_support_ticket') {
+      const validCategories = new Set([
+        'Complaint', 'Damaged / Wrong Item', 'Late Delivery', 'Return / Refund', 'Human Support', 'Low Rating', 'General Inquiry'
+      ]);
+      const chosenCategory = validCategories.has(args.category) ? args.category : undefined;
+      const chosenSeverity = ['low', 'medium', 'high'].includes(String(args.severity || '').toLowerCase())
+        ? String(args.severity).toLowerCase()
+        : undefined;
+      const shouldPause = args.pauseBot !== false;
+
+      const ticket = await createSupportTicket({
+        source: 'whatsapp',
+        chatId: session.chatId,
+        customerName: session.pendingOrder?.fullName || '',
+        customerPhone: resolvedSenderPhone || session.phone || '',
+        customerEmail: session.pendingOrder?.email || '',
+        orderId: args.orderId || '',
+        category: chosenCategory,
+        severity: chosenSeverity,
+        message: args.summary || userText
+      });
+
+      session.activeTicketId = ticket._id;
+      if (shouldPause) {
+        session.humanTakeover = true;
+        session.humanTakeoverUntil = new Date(Date.now() + HUMAN_TAKEOVER_MS);
+      }
+
+      const replyLines = [
+        `Aapki pareshani ke liye dil se maafi chahte hain. 😔`,
+        ``,
+        `Hamne aapki complaint note kar li hai:`,
+        `• *Ticket ID:* ${ticket.ticketNumber}`,
+        `• *Category:* ${ticket.category}`,
+        ticket.orderShortId ? `• *Order:* #${ticket.orderShortId}` : '',
+        ``,
+        `Hamari support team / owner ko foran alert bhej diya gaya hai aur woh jald aap se yahin WhatsApp par rabta karengi.`,
+        shouldPause ? `_(AI bot temporary pause kar diya gaya hai taake hamari team seedha aap se baat kar sake. Wapas AI assistant chalu karne ke liye *BOT* likhein.)_` : ''
+      ].filter(Boolean);
+
+      return {
+        success: true,
+        ticketNumber: ticket.ticketNumber,
+        message: replyLines.join('\n')
+      };
+    }
+
     return { success: false, message: `Unknown tool: ${name}` };
   } catch (err) {
     return { success: false, message: err.message };
@@ -978,8 +1047,8 @@ const runGeminiWhatsappAgent = async ({ session, userText, resolvedSenderPhone }
               imagesToSend
             });
 
-            // Return deterministic receipt directly on order confirmation to prevent hallucinated IDs/totals
-            if (call.name === 'confirm_order' && toolResult?.success && toolResult?.message) {
+            // Return deterministic receipt directly on order confirmation or ticket creation to prevent duplicates/hallucinations
+            if ((call.name === 'confirm_order' || call.name === 'create_support_ticket') && toolResult?.success && toolResult?.message) {
               return { text: toolResult.message, images: [] };
             }
             if (call.name === 'prepare_order' && toolResult?.success && toolResult?.summaryText) {
@@ -1051,11 +1120,107 @@ const processWhatsappMessage = async ({ chatId, userText, senderPhone = '' }) =>
   const resolvedSenderPhone = normalizePhone(senderPhone || (chatId.endsWith('@c.us') ? chatId.slice(0, -5) : '') || '');
   const lower = userText.toLowerCase();
 
+  // Auto-clear expired human handover window
+  if (session.humanTakeover && session.humanTakeoverUntil && new Date(session.humanTakeoverUntil).getTime() <= Date.now()) {
+    session.humanTakeover = false;
+    session.humanTakeoverUntil = null;
+  }
+
+  // If a human agent currently owns this chat, stay quiet unless customer explicitly resumes AI
+  if (session.humanTakeover) {
+    if (/^(bot|bot on|resume|resume bot|start bot|menu)$/i.test(userText)) {
+      session.humanTakeover = false;
+      session.humanTakeoverUntil = null;
+      const resumeText = /^menu$/i.test(userText)
+        ? `AI Assistant wapas active hai! ✅\n\n${buildMenuText()}`
+        : `AI Assistant wapas active hai! ✅\nMain aapki kya madad kar sakta hoon? (*MENU* likhein options dekhne ke liye.)`;
+      session.history.push({ role: 'user', content: userText, ts: new Date() });
+      session.history.push({ role: 'assistant', content: resumeText, ts: new Date() });
+      await session.save();
+      return { text: resumeText, images: [] };
+    }
+
+    // Record customer follow-up on the active ticket and quietly alert owner (no bot auto-reply)
+    if (session.activeTicketId) {
+      const updatedTicket = await SupportTicket.findByIdAndUpdate(
+        session.activeTicketId,
+        {
+          $push: { followUps: { sender: 'customer', text: userText, ts: new Date() } },
+          $set: { status: 'Open' }
+        },
+        { new: true }
+      ).lean().catch(() => null);
+      if (updatedTicket) {
+        notifyOwnerWhatsapp(
+          `💬 *Follow-up (${updatedTicket.ticketNumber})*\nFrom: ${resolvedSenderPhone ? `+${resolvedSenderPhone}` : chatId}\nMessage: ${userText}`
+        ).catch(() => {});
+      }
+    }
+
+    session.history.push({ role: 'user', content: userText, ts: new Date() });
+    await session.save();
+    return { text: '', images: [] };
+  }
+
   let replyText = '';
   let replyImages = [];
+  const ratingMatch = session.awaitingRatingForOrderId
+    ? userText.match(/^(?:rating\s*[:\-]?\s*)?([1-5])(?:\s*(?:\/\s*5|stars?|star|⭐))?\b(.*)$/i)
+    : null;
 
   // Instant zero-latency deterministic commands
-  if (/^(confirm|yes confirm|confirm order|haan confirm|han confirm)$/i.test(userText) && hasActivePendingOrder(session)) {
+  if (ratingMatch) {
+    const score = Number(ratingMatch[1]);
+    const extraComment = String(ratingMatch[2] || '').trim();
+    const orderObjId = session.awaitingRatingForOrderId;
+    const orderShort = session.awaitingRatingShortId || String(orderObjId).slice(-8);
+    session.awaitingRatingForOrderId = null;
+    session.awaitingRatingShortId = '';
+
+    if (score >= 4) {
+      replyText = `Shukriya aapke *${score}/5 ⭐* feedback ka! Khushi hui ke aapka order *#${orderShort}* pasand aaya. 💚\nDubara shopping ke liye kabhi bhi *MENU* likhein!`;
+    } else {
+      const ticket = await createSupportTicket({
+        source: 'delivery_rating',
+        chatId,
+        customerPhone: resolvedSenderPhone || session.phone || '',
+        orderId: String(orderObjId),
+        category: 'Low Rating',
+        severity: score <= 2 ? 'high' : 'medium',
+        rating: score,
+        subject: `Low rating ${score}/5 on order #${orderShort}`,
+        message: extraComment || `Customer rated delivered order #${orderShort} ${score}/5.`
+      });
+      session.activeTicketId = ticket._id;
+      replyText = [
+        `Maaf kijiye ke order *#${orderShort}* par aapka experience acha nahi raha (${score}/5 ⭐). 😔`,
+        ``,
+        `Hamne aapke liye Ticket *${ticket.ticketNumber}* open kar diya hai aur hamari team ko alert bhej diya hai.`,
+        `Please thori detail bata dein ke kya issue aya — ya team se seedha baat karne ke liye *HUMAN* likhein.`
+      ].join('\n');
+    }
+  } else if (/^(human|agent|complaint|talk to human|owner|manager)$/i.test(userText)) {
+    const ticket = await createSupportTicket({
+      source: 'whatsapp',
+      chatId,
+      customerName: session.pendingOrder?.fullName || '',
+      customerPhone: resolvedSenderPhone || session.phone || '',
+      customerEmail: session.pendingOrder?.email || '',
+      category: /^complaint$/i.test(userText) ? 'Complaint' : 'Human Support',
+      severity: 'high',
+      message: `Customer requested human support via WhatsApp command: "${userText}"`
+    });
+    session.activeTicketId = ticket._id;
+    session.humanTakeover = true;
+    session.humanTakeoverUntil = new Date(Date.now() + HUMAN_TAKEOVER_MS);
+    replyText = [
+      `Ji zaroor — hamne aapki request hamari team / owner ko bhej di hai. 🙋`,
+      `• *Ticket ID:* ${ticket.ticketNumber}`,
+      ``,
+      `Aap apna issue yahin likh kar bhej dein; hamari team jald rabta karegi.`,
+      `_(AI bot ab pause hai. Wapas AI start karne ke liye *BOT* likhein.)_`
+    ].join('\n');
+  } else if (/^(confirm|yes confirm|confirm order|haan confirm|han confirm)$/i.test(userText) && hasActivePendingOrder(session)) {
     const finalized = await finalizePendingOrder(session);
     replyText = finalized.message;
   } else if (/^(cancel|cancel order)$/i.test(userText) && hasActivePendingOrder(session)) {

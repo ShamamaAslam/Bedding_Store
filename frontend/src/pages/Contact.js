@@ -2,8 +2,9 @@ import React, { useState } from 'react';
 import { sendContactForm } from '../services/api';
 
 const Contact = () => {
-  const [form, setForm] = useState({ name: '', email: '', subject: '', message: '' });
+  const [form, setForm] = useState({ name: '', email: '', phone: '', orderId: '', subject: '', message: '' });
   const [submitted, setSubmitted] = useState(false);
+  const [ticketNumber, setTicketNumber] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -15,7 +16,8 @@ const Contact = () => {
       const res = await sendContactForm(form);
       if (res.data.success) {
         setSubmitted(true);
-        setForm({ name: '', email: '', subject: '', message: '' });
+        setTicketNumber(res.data.ticketNumber || '');
+        setForm({ name: '', email: '', phone: '', orderId: '', subject: '', message: '' });
       }
     } catch (err) {
       setError(err.response?.data?.message || 'Failed to send message. Please email us directly at shamamaaslam377@gmail.com');
@@ -80,7 +82,7 @@ const Contact = () => {
                 <div style={{ fontSize: '48px', marginBottom: '12px' }}>✅</div>
                 <h3 style={{ margin: '0 0 8px', color: '#155724' }}>Message Sent!</h3>
                 <p style={{ margin: 0, color: '#155724' }}>
-                  Thank you for contacting us. We've sent a confirmation to your email and our team will reply within 24 hours.
+                  Thank you for contacting us. {ticketNumber ? <>Your Ticket ID is <strong>{ticketNumber}</strong>. </> : ''}Our team has been notified and will respond within 24 hours.
                 </p>
                 <button
                   onClick={() => setSubmitted(false)}
@@ -111,6 +113,26 @@ const Contact = () => {
                     onChange={(e) => setForm({ ...form, email: e.target.value })}
                     style={styles.input}
                     placeholder="Enter your email"
+                  />
+                </div>
+                <div style={styles.formGroup}>
+                  <label style={styles.label}>WhatsApp / Phone Number (optional)</label>
+                  <input
+                    type="tel"
+                    value={form.phone}
+                    onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                    style={styles.input}
+                    placeholder="+92 3XX XXXXXXX"
+                  />
+                </div>
+                <div style={styles.formGroup}>
+                  <label style={styles.label}>Order ID (optional — for complaints/returns)</label>
+                  <input
+                    type="text"
+                    value={form.orderId}
+                    onChange={(e) => setForm({ ...form, orderId: e.target.value })}
+                    style={styles.input}
+                    placeholder="e.g. a1b2c3d4"
                   />
                 </div>
                 <div style={styles.formGroup}>

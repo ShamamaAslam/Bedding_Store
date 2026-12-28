@@ -7,7 +7,11 @@ const {
   sendOrderConfirmationEmail,
   normalizePakistaniMobile
 } = require('../Utils/orderHelper');
-const { sendOrderConfirmation, sendOrderStatusUpdate } = require('../Services/whatsappService');
+const {
+  sendOrderConfirmation,
+  sendOrderStatusUpdate,
+  sendDeliveryFeedbackRequest
+} = require('../Services/whatsappService');
 
 const EMAIL_REGEX = /^\S+@\S+\.\S+$/;
 
@@ -300,6 +304,11 @@ const updateOrderStatus = async (req, res) => {
       sendOrderStatusUpdate(order).catch((error) => {
         console.error('WhatsApp order status notification failed:', error.message);
       });
+      if (orderStatus === 'Delivered') {
+        sendDeliveryFeedbackRequest(order).catch((error) => {
+          console.error('WhatsApp delivery feedback prompt failed:', error.message);
+        });
+      }
     }
 
     res.json({
